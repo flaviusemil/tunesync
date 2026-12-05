@@ -53,6 +53,29 @@ static int failures;
         }                                                   \
     } while (0)
 
+/* The host's show: what TsMixer.show last kept, how often, on which thread. */
+static struct {
+    char ini[4096];
+    int calls;
+    int rc;                 /* what the next show call answers */
+    int try_stop;           /* the next show call calls ts_stop(rt) and keeps what it returns */
+    int stop_rc;
+    TsRuntime *rt;
+    pthread_t thread;
+} show = {.stop_rc = 1};
+
+static int fake_show(void *ctx, const char *ini) {
+    (void)ctx;
+    snprintf(show.ini, sizeof show.ini, "%s", ini);
+    show.calls++;
+    show.thread = pthread_self();
+    if (show.try_stop) {
+        show.try_stop = 0;
+        show.stop_rc = ts_stop(show.rt);
+    }
+    return show.rc;
+}
+
 static Tune *find(Lv1 *l, uint32_t tt, uint32_t ti, uint32_t slot) {
     for (int i = 0; i < 2; i++)
         if (tt == 0 && slot == 0 && l->tunes[i].ti == ti) return &l->tunes[i];
@@ -235,7 +258,7 @@ int main(int argc, char **argv) {
 
     Lv1 lv1 = {.tunes = {{42, 13, 3, 1, 0}, {44, 5, 2, 0, 0}}, .stop_rc = 1};
     pthread_mutex_init(&lv1.mu, NULL);
-    TsMixer mixer = {.ctx = &lv1, .get = fake_get, .set = fake_set, .track_name = fake_track_name};
+    TsMixer mixer = {.ctx = &lv1, .get = fake_get, .set = fake_set, .track_name = fake_track_name, .show = fake_show};
 
     /* ---- the edges: versions, bad arguments */
     CHECK(ts_abi_version() == TS_ABI_VERSION, "abi %u", ts_abi_version());
@@ -258,6 +281,7 @@ int main(int argc, char **argv) {
     CHECK(rt != NULL, "start");
     if (!rt) return 1;
     lv1.rt = rt;
+    show.rt = rt;
     CHECK_SOON(2000, status_num(rt, "tunes") == 2, "first scan finds both Tunes");
     char *tunes = ts_tunes_json(rt);
     CHECK(tunes && strstr(tunes, "\"label\":\"Ch 43\",\"name\":\"Vox 1\",\"where\":\"Ch 43 Vox 1\",\"key\":13,\"key_name\":\"A\""), "%s", S(tunes));
@@ -292,11 +316,34 @@ int main(int argc, char **argv) {
     CHECK(ts_settings_set(rt, "[tune-remote]\nchannel=omni\nscale_cc=21\nbogus=1\n") == 1, "one line skipped");
     CHECK(has(ts_settings_get(rt), "channel=omni\n"), "replaced");
     CHECK(file_has(dir, "settings.ini", "scale_cc=21"), "saved");
+    CHECK(show.calls == 1 && strstr(show.ini, "scale_cc=21\n") && strstr(show.ini, "channel=omni\n"), "kept in the show (%d): %s", show.calls, show.ini);
+    CHECK(pthread_equal(show.thread, pthread_self()), "show called on the caller's thread");
     const uint8_t cue2[] = {0xB0, 21, 9, 0x90, 64, 90, 0x80, 64, 0}; /* Dorian, E, its Note Off: ch 1 */
     CHECK(ts_feed_midi(rt, NULL, cue2, sizeof cue2) == TS_OK, "feed 2");
     CHECK_SOON(2000, key_of(&lv1, 0) == 6 && scale_of(&lv1, 0) == 9, "omni, CC 21: E Dorian (key %g scale %g)", key_of(&lv1, 0), scale_of(&lv1, 0));
     CHECK_SOON(1000, status_num(rt, "changes") == 3, "three changes");
     CHECK(has(ts_status_json(rt), "\"source\":\"Host MIDI\""), "NULL source");
+
+    /* The settings follow the host's show: a show's own apply and are saved, not sent back;
+     * a show without any takes the current ones; a show that refuses is logged. */
+    const char *as_set = "[tune-remote]\nchannel=omni\nscale_cc=21\n";
+    int calls = show.calls;
+    CHECK(ts_show_loaded(NULL, NULL) == TS_ERR_ARG, "show loaded into NULL");
+    CHECK(ts_show_loaded(rt, "[tune-remote]\nchannel=2\nscale_cc=22\nbogus=2\n") == 1, "a show's settings, one line skipped");
+    CHECK(has(ts_settings_get(rt), "scale_cc=22\n"), "the show's settings apply");
+    CHECK(file_has(dir, "settings.ini", "scale_cc=22"), "and are saved");
+    CHECK(show.calls == calls, "not sent back to the show (%d calls)", show.calls - calls);
+    CHECK(ts_show_loaded(rt, as_set) == 0 && has(ts_settings_get(rt), "scale_cc=21\n"), "another show's");
+    CHECK(ts_show_loaded(rt, NULL) == TS_OK, "a show without TuneSync settings");
+    CHECK(show.calls == calls + 1 && strstr(show.ini, "scale_cc=21\n"), "the current ones go into it: %s", show.ini);
+    show.rc = 5;
+    CHECK(ts_settings_set(rt, as_set) == 0, "set while the show refuses");
+    show.rc = 0;
+    CHECK(file_has(dir, "settings.ini", "scale_cc=21"), "still saved");
+    CHECK(has(ts_log_json(rt, 0), "could not go into the show (the host answered 5)"), "the refusal logged");
+    show.try_stop = 1;
+    CHECK(ts_settings_set(rt, as_set) == 0, "set again");
+    CHECK(show.stop_rc == TS_ERR_IN_CALLBACK, "ts_stop inside show refused: %d", show.stop_rc);
 
     /* The log: everything, then only what is new. */
     char *log = ts_log_json(rt, 0);

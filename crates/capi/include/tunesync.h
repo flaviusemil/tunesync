@@ -33,7 +33,8 @@
 // Bumped on any incompatible change to this header. A host checks
 // `ts_abi_version() == TS_ABI_VERSION` before `ts_start`.
 // 2 (0.1.12): `TsSetFn` takes `channel` and `cid`, like `TsGetFn`.
-#define TS_ABI_VERSION 2
+// 3 (0.1.18): `TsMixer.show` and `ts_show_loaded`: the settings follow the host's show.
+#define TS_ABI_VERSION 3
 
 // `ts_start` flag: do not open the MIDI input named in the settings (`midi_port`); the
 // host feeds MIDI with `ts_feed_midi`.
@@ -99,14 +100,26 @@ typedef size_t (*TsTrackNameFn)(void *ctx,
                                 char *out,
                                 size_t cap);
 
-// The host's mixer. Copied by `ts_start`; every callback is required. Called only from the
-// runtime's worker thread, one call at a time, until `ts_stop` returns.
+// Keeps TuneSync's settings in the host's show (session) file, as LV1 keeps them in its
+// show: `ini` is the settings.ini text, NUL-terminated, valid only during the call. Called
+// after every change of the settings, on the thread that made it, before that call returns:
+// inside `ts_settings_set`, `ts_rtp_connect`, `ts_rtp_forget` or `ts_show_loaded`; never
+// from the worker. Return 0 when the host kept it; anything else is logged (settings.ini
+// still has them). It must not call `ts_*` (`ts_stop` from it returns TS_ERR_IN_CALLBACK).
+typedef int (*TsShowFn)(void *ctx, const char *ini);
+
+// The host's mixer. Copied by `ts_start`. `get`, `set` and `track_name` are required and
+// called only from the runtime's worker thread, one call at a time, until `ts_stop`
+// returns. `show` is optional (see `TsShowFn`).
 typedef struct TsMixer {
   // Passed back to every callback.
   void *ctx;
   TsGetFn get;
   TsSetFn set;
   TsTrackNameFn track_name;
+  // Where the settings also go after every change, so they follow the host's show;
+  // NULL = only settings.ini. The show's own come back through `ts_show_loaded`.
+  TsShowFn show;
 } TsMixer;
 
 #ifdef __cplusplus
@@ -162,6 +175,13 @@ char *ts_settings_get(struct TsRuntime *rt);
 // that is not understood is skipped and logged. Returns how many were skipped (>= 0), or
 // TS_ERR_*.
 int ts_settings_set(struct TsRuntime *rt, const char *ini);
+
+// The host loaded a show (session): `ini` is the settings.ini text it kept through
+// `TsMixer.show`, or NULL when the show holds none (an older show, or a new one). A show's
+// own settings apply and are saved as the current ones, without going back to `show`; with
+// NULL the current ones stay and go to `show` at once, so the show keeps them when saved.
+// Returns how many lines of `ini` were not understood (>= 0, each logged), or TS_ERR_*.
+int ts_show_loaded(struct TsRuntime *rt, const char *ini);
 
 // The status as JSON: `{"now_ms","tunes","locked","bypassed","changes","scans","last_midi_ms",
 // "last_source","last_result","last":{"label","stamp","source","brief","problem"}|null,

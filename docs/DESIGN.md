@@ -696,7 +696,9 @@ LV1 DLL runs: the worker, TuneSync's own MIDI input by name, RTP-MIDI with DNS-S
 **The mixer** is a vtable the host fills, `TsMixer`: `ctx` plus
 - `get(ctx, track_type, track_index, slot, channel, cid, double *value, char *text, size_t cap)`,
 - `set(ctx, track_type, track_index, slot, channel, cid, double value)`,
-- `track_name(ctx, track_type, track_index, char *out, size_t cap) -> length`.
+- `track_name(ctx, track_type, track_index, char *out, size_t cap) -> length`,
+- `show(ctx, const char *ini)`, optional: where the settings also go, so they follow the
+  host's show (see below).
 
 `get`/`set` return 0 when LV1 answered, so LV1's own result passes straight through. `set`
 is addressed like `get`, so one call covers both things TuneSync writes: a parameter's
@@ -705,12 +707,25 @@ control 3: CC 23). It does what `crates/control/src/mixer.rs` does: Touch, Contr
 (bounded) until a read shows the value, Release, because TuneSync reads every change back.
 ABI 2 (0.1.12) widened `set` from `(slot, param, value)` to this, before any host used it.
 
+**Settings in the host's show** (ABI 3, 2026-12-05: the C API caught up with 0.1.18's
+"everything follows the show"). The LV1 DLL keeps its settings in LV1's `surface_data`
+row; a host does the same through two calls. `TsMixer.show(ctx, ini)` receives the
+settings.ini text after every change (`ts_settings_set`, `ts_rtp_connect`, `ts_rtp_forget`,
+or `ts_show_loaded(rt, NULL)`), for the host to keep in its show; a non-zero answer is
+logged and settings.ini still has them. When the host loads a show it calls
+`ts_show_loaded(rt, ini)` with what it kept: those settings apply and are saved without
+going back to `show`; NULL (a show without any) keeps the current ones and sends them to
+`show` at once. NULL `show` = settings.ini only, as before. ABI 3 added the field before
+any host used the API (Headlink does not yet).
+
 **Threads.** The vtable is called only from the runtime's worker thread, one call at a
 time; never from a thread that calls `ts_*`, never from the host's own threads. Each call
 holds a gate that `ts_stop` closes after the worker ended (or its 1.5 s timed out), waiting
 for a call in flight, so once `ts_stop` returns the mixer is never entered again and `ctx`
 may be freed. `ts_stop` from inside a callback returns `TS_ERR_IN_CALLBACK` and does nothing.
-Every other `ts_*` only queues work and may be called from any thread. Every exported
+`show` is the exception: it runs on the thread that changed the settings, inside that
+`ts_*` call, never on the worker; it must not call `ts_*` (`ts_stop` from it returns
+`TS_ERR_IN_CALLBACK`). Every other `ts_*` only queues work and may be called from any thread. Every exported
 function runs under `catch_unwind`: a panic becomes `TS_ERR_PANIC` or NULL, never an unwind
 into C.
 
@@ -718,6 +733,7 @@ into C.
 argument); `ts_stop`; `ts_feed_midi(rt, source, bytes, len)`; `ts_apply_now(rt, pitch_class,
 scale)` (-1 = leave); `ts_rescan`; `ts_settings_get` / `ts_settings_set` (settings.ini
 text; set replaces, saves and applies, returns how many lines it skipped);
+`ts_show_loaded(rt, ini)` (a show's settings, or NULL for a show with none);
 `ts_status_json`, `ts_tunes_json`; `ts_log_json(rt, after)` (lines after a generation, and
 `reset` when the reader's copy is stale); `ts_rtp_connect` / `ts_rtp_forget`;
 `ts_string_free` for every returned string; `ts_abi_version` (`TS_ABI_VERSION`) and
@@ -733,7 +749,9 @@ clang-cl/lld-link program linked this way ran under Wine (start, log, stop; 2026
 (`-std=c11 -Wall -Wextra -Werror -pedantic`) against the header and the staticlib, and runs
 it: a fake LV1 vtable with the two Tunes of `crates/host/tests/runtime.rs`; a cue through
 `ts_feed_midi` sets the Rcv one and skips the locked one; Apply now; settings replaced,
-saved and applied; log by generation; `ts_stop` refused from a callback; no mixer call after
+saved, applied and kept in the fake show (on the caller's thread); a show's own settings
+applied without going back, a show with none given the current ones, a refusing show logged,
+`ts_stop` refused from inside `show`; log by generation; `ts_stop` refused from a callback; no mixer call after
 `ts_stop`, every call on one thread that is not the caller's; then engine-only mode, with
 CC 23 bypassing the Rcv Tune through `set` (channel -1, control 3) and back. The fake takes
 only those two kinds of write. The header is also compiled as C++17.

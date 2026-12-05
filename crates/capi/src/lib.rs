@@ -31,7 +31,8 @@ pub mod json;
 /// Bumped on any incompatible change to this header. A host checks
 /// `ts_abi_version() == TS_ABI_VERSION` before `ts_start`.
 /// 2 (0.1.12): `TsSetFn` takes `channel` and `cid`, like `TsGetFn`.
-pub const TS_ABI_VERSION: u32 = 2;
+/// 3 (0.1.18): `TsMixer.show` and `ts_show_loaded`: the settings follow the host's show.
+pub const TS_ABI_VERSION: u32 = 3;
 
 /// `ts_start` flag: do not open the MIDI input named in the settings (`midi_port`); the
 /// host feeds MIDI with `ts_feed_midi`.
@@ -74,8 +75,17 @@ pub type TsSetFn =
 /// without the NUL (0 = no name). TuneSync drops LV1's default names ("Channel 43").
 pub type TsTrackNameFn = Option<unsafe extern "C" fn(ctx: *mut c_void, track_type: u32, track_index: u32, out: *mut c_char, cap: usize) -> usize>;
 
-/// The host's mixer. Copied by `ts_start`; every callback is required. Called only from the
-/// runtime's worker thread, one call at a time, until `ts_stop` returns.
+/// Keeps TuneSync's settings in the host's show (session) file, as LV1 keeps them in its
+/// show: `ini` is the settings.ini text, NUL-terminated, valid only during the call. Called
+/// after every change of the settings, on the thread that made it, before that call returns:
+/// inside `ts_settings_set`, `ts_rtp_connect`, `ts_rtp_forget` or `ts_show_loaded`; never
+/// from the worker. Return 0 when the host kept it; anything else is logged (settings.ini
+/// still has them). It must not call `ts_*` (`ts_stop` from it returns TS_ERR_IN_CALLBACK).
+pub type TsShowFn = Option<unsafe extern "C" fn(ctx: *mut c_void, ini: *const c_char) -> c_int>;
+
+/// The host's mixer. Copied by `ts_start`. `get`, `set` and `track_name` are required and
+/// called only from the runtime's worker thread, one call at a time, until `ts_stop`
+/// returns. `show` is optional (see `TsShowFn`).
 #[repr(C)]
 pub struct TsMixer {
     /// Passed back to every callback.
@@ -83,6 +93,33 @@ pub struct TsMixer {
     pub get: TsGetFn,
     pub set: TsSetFn,
     pub track_name: TsTrackNameFn,
+    /// Where the settings also go after every change, so they follow the host's show;
+    /// NULL = only settings.ini. The show's own come back through `ts_show_loaded`.
+    pub show: TsShowFn,
+}
+
+/// `TsMixer.show` as the runtime's show store.
+struct CShow {
+    ctx: *mut c_void,
+    f: unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int,
+}
+
+// Called only inside a `ts_*` call on the host's own thread, which the header promises.
+unsafe impl Send for CShow {}
+unsafe impl Sync for CShow {}
+
+impl CShow {
+    fn keep(&self, ini: &str) -> Result<(), String> {
+        let text = CString::new(ini.replace('\0', "")).map_err(|e| e.to_string())?;
+        IN_CALLBACK.with(|c| c.set(true));
+        let rc = unsafe { (self.f)(self.ctx, text.as_ptr()) };
+        IN_CALLBACK.with(|c| c.set(false));
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(format!("the host answered {rc}"))
+        }
+    }
 }
 
 /// A running TuneSync, from `ts_start` until `ts_stop`.
@@ -236,7 +273,11 @@ pub unsafe extern "C" fn ts_start(data_dir: *const c_char, title: *const c_char,
         let title = if title.is_null() { format!("TuneSync {}", env!("CARGO_PKG_VERSION")) } else { CStr::from_ptr(title).to_string_lossy().into_owned() };
         let gate = Arc::new(Mutex::new(true));
         let mixer = CMixer { ctx: m.ctx, get: m.get, set: m.set, name: m.track_name, gate: gate.clone() };
-        let cfg = RuntimeConfig { local_midi: flags & TS_START_NO_MIDI_IN == 0, rtp: flags & TS_START_NO_RTP == 0, ..RuntimeConfig::new(dir, title) };
+        let show = m.show.map(|f| {
+            let s = CShow { ctx: m.ctx, f };
+            Box::new(move |ini: &str| s.keep(ini)) as tunesync_host::runtime::ShowStore
+        });
+        let cfg = RuntimeConfig { local_midi: flags & TS_START_NO_MIDI_IN == 0, rtp: flags & TS_START_NO_RTP == 0, show, ..RuntimeConfig::new(dir, title) };
         let rt = Runtime::start(cfg, Box::new(mixer));
         Box::into_raw(Box::new(TsRuntime { rt, gate }))
     })
@@ -342,6 +383,27 @@ pub unsafe extern "C" fn ts_settings_set(rt: *mut TsRuntime, ini: *const c_char)
             r.log().add(Level::Warn, format!("settings: {w}"));
         }
         r.update(|g| *g = s);
+        warnings.len().min(c_int::MAX as usize) as c_int
+    })
+}
+
+/// The host loaded a show (session): `ini` is the settings.ini text it kept through
+/// `TsMixer.show`, or NULL when the show holds none (an older show, or a new one). A show's
+/// own settings apply and are saved as the current ones, without going back to `show`; with
+/// NULL the current ones stay and go to `show` at once, so the show keeps them when saved.
+/// Returns how many lines of `ini` were not understood (>= 0, each logged), or TS_ERR_*.
+#[no_mangle]
+pub unsafe extern "C" fn ts_show_loaded(rt: *mut TsRuntime, ini: *const c_char) -> c_int {
+    guard(TS_ERR_PANIC, || {
+        let Some(r) = runtime(rt) else { return TS_ERR_ARG };
+        if ini.is_null() {
+            r.show_loaded(None);
+            return TS_OK;
+        }
+        let Some(text) = text_arg(ini) else { return TS_ERR_ARG };
+        let mut warnings = Vec::new();
+        from_ini(&text, &mut warnings);
+        r.show_loaded(Some(&text));
         warnings.len().min(c_int::MAX as usize) as c_int
     })
 }
