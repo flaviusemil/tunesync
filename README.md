@@ -18,10 +18,12 @@
 
 ---
 
-TuneSync runs inside compatible Waves apps, including **eMotion LV1**, **SuperRack SoundGrid**
-and **SoundGrid Studio**. Put a MIDI cue at the start of each song. When the tracks start,
-your vocal channels follow the key and scale you chose. Leave a singer on a different key
-by setting their Tune instance to *Lock*.
+TuneSync works in **eMotion LV1**, **SuperRack SoundGrid**, **SuperRack Performer**
+and **SoundGrid Studio** on Windows. [See the tested versions and macOS status](#status).
+
+Put a MIDI cue at the start of each song. When the tracks start, your vocal channels
+follow the key and scale you chose. Leave a singer on a different key by setting
+their Tune instance to *Lock*.
 
 <p align="center">
   <img src="docs/images/tunesync-0.2.0-settings.png" width="400" alt="TuneSync 0.2.0 showing four vocal channels in D major and the guest locked in E♭ major">
@@ -116,7 +118,7 @@ Application Support folder.
 | eMotion LV1 | Setup → Control Surfaces, if the installer hasn't already added it |
 | SuperRack SoundGrid | [Setup → Inventory → Controllers](https://www.waves.com/1lib/pdf/live/superrack-v5.pdf#page=58). Select TuneSync in an empty slot and open its settings with the gear. |
 | SoundGrid Studio | Open Setup and look for the control surface slots in the inventory. |
-| SuperRack Performer | Choose TuneSync in an empty controller slot. Live operation still needs verification. |
+| SuperRack Performer | Choose TuneSync in an empty controller slot. |
 
 Setup recognizes the Waves mixer core and control surface driver on disk. TuneSync checks
 the host callbacks again at load time. Discovery alone doesn't verify MIDI control, tempo
@@ -237,11 +239,18 @@ The design and its decisions are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
 
-**0.2.0** detects eMotion LV1 17.3, SoundGrid Studio 14.9, SuperRack SoundGrid 15.15 and
-SuperRack Performer 15.15 on Windows. The driver has been tested with simulated mixers
-using both library names. A full live session test of this release is still pending.
-The macOS build contains Intel and Apple silicon code. The installer scripts were tested
-with temporary app folders, and the 0.2.0 bundle still needs a native Mac test.
+**Windows 11** — TuneSync 0.2.0 was tested successfully in all four apps.
+
+| Waves app | Tested version |
+|---|---|
+| eMotion LV1 | 17.3.135.220 |
+| SuperRack SoundGrid | 15.15.12.13 |
+| SuperRack Performer | 15.15.12.13 |
+| SoundGrid Studio | 14.9.0.566 |
+
+**macOS** — The 0.2.0 bundle includes Intel and Apple silicon builds. The installer
+passed tests with temporary app folders. Testing in Waves apps on a Mac is still pending
+for this version.
 
 **For developers** – the C API now uses ABI 3. Recompile against the new
 [`tunesync.h`](crates/capi/include/tunesync.h). Set the new `TsMixer.show` callback to
