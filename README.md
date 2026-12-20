@@ -73,7 +73,7 @@ over the Tunes.
 
 ## Installation
 
-The [releases page](https://github.com/flaviusemil/tunesync-lv1/releases) lists available versions.
+The [releases page](https://github.com/flaviusemil/tunesync/releases) lists available versions.
 Version 0.2.0 adds multi-app installation. Close the apps you want to update before installing.
 
 ### Windows

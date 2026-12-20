@@ -38,5 +38,5 @@ or in the user's Application Support folder. In LV1, save the show to
 keep its TuneSync settings.
 
 Universal build for Intel and Apple silicon. Ad-hoc signed, unnotarized.
-https://github.com/flaviusemil/tunesync-lv1
+https://github.com/flaviusemil/tunesync
 TuneSync is independent of Waves.

@@ -11,7 +11,7 @@ case "$p" in
 esac
 for tsa in http://timestamp.digicert.com http://timestamp.sectigo.com http://timestamp.globalsign.com/tsa/r6advanced1; do
   if osslsigncode sign -certs /keys/codesign.crt -key /keys/codesign.key \
-       -n TuneSync -i https://github.com/flaviusemil/tunesync-lv1 -h sha256 -ts "$tsa" -in "$f" -out "$f.signed" >/tmp/ts.log 2>&1; then
+       -n TuneSync -i https://github.com/flaviusemil/tunesync -h sha256 -ts "$tsa" -in "$f" -out "$f.signed" >/tmp/ts.log 2>&1; then
     mv -f "$f.signed" "$f"; echo "signed $f ($tsa)" >> "$log"; finish ok
   fi
   rm -f "$f.signed"

@@ -18,7 +18,7 @@ members = ["crates/tunesync", "crates/rtpmidi", "crates/lv1-surface", "crates/ho
 version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/flaviusemil/tunesync-lv1"
+repository = "https://github.com/flaviusemil/tunesync"
 publish = false
 
 [profile.release]
