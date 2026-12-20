@@ -12,7 +12,7 @@
 <p align="center">
   <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3fb37f"></a>
   <img alt="Platform: Windows 10/11 x64, macOS 11+" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64%20%7C%20macOS%2011%2B-1f2228">
-  <img alt="Tested with eMotion LV1 17.3" src="https://img.shields.io/badge/eMotion%20LV1-17.3%20tested-1f2228">
+  <a href="https://github.com/flaviusemil/tunesync/releases/latest"><img alt="Latest TuneSync release" src="https://img.shields.io/github/v/release/flaviusemil/tunesync?label=release&amp;color=3fb37f"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-1f2228">
 </p>
 
@@ -24,7 +24,11 @@ your vocal channels follow the key and scale you chose. Leave a singer on a diff
 by setting their Tune instance to *Lock*.
 
 <p align="center">
-  <img src="docs/images/window.png" width="420" alt="The TuneSync settings window">
+  <img src="docs/images/tunesync-0.2.0-settings.png" width="400" alt="TuneSync 0.2.0 showing four vocal channels in D major and the guest locked in E♭ major">
+  <img src="docs/images/tunesync-0.2.0-apply-now.png" width="400" alt="Apply now with B natural minor selected for the four unlocked channels">
+</p>
+<p align="center">
+  <em>TuneSync 0.2.0 · Use <strong>Apply now</strong> to change keys at soundcheck. The guest stays in E♭ major.</em>
 </p>
 
 ## Features
@@ -186,7 +190,7 @@ it, keeps inviting it while it is away, and remembers it. The router between the
 let UDP through on the session's two ports (5004 and 5005) in both directions.
 
 <p align="center">
-  <img src="docs/images/window-rtp.png" width="420" alt="The RTP-MIDI sheet">
+  <img src="docs/images/tunesync-0.2.0-rtp-midi.png" width="420" alt="RTP-MIDI settings with two connected playback rigs and one remembered iPad">
 </p>
 
 ## Building from source

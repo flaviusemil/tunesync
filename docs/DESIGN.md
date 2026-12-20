@@ -250,7 +250,7 @@ Opened from LV1's **Setup → Control Surfaces** settings button (WMSD_ShowConfi
 runs on its own thread with its own message loop and never on LV1's UI thread.
 
 **Layout: one page, touch-first** (2026-10-26, `docs/settings-onepage.html`; reworked
-2026-12-05 for the [updated window](images/window.png)). LV1 hosts are often touchscreens:
+2026-12-05 for the [updated window](images/tunesync-0.2.0-settings.png)). LV1 hosts are often touchscreens:
 - Every tap target is at least 44 px.
 - No small dropdowns and no tabs.
 - The page answers "is it working?" from the top down; set-once settings live under More….
