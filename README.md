@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>Change the key of every Waves Tune Real-Time in eMotion LV1 with one MIDI note.</strong>
+  <strong>TuneSync for Waves apps</strong><br>One MIDI note sets the key of every unlocked Waves Tune Real-Time instance.
 </p>
 
 <p align="center">
@@ -18,14 +18,10 @@
 
 ---
 
-In a live show the playback rig knows which song is playing; the pitch correction on the vocals
-does not. TuneSync closes that gap. The tracks session sends one MIDI message at the top of each
-song, and every instance of Waves Tune Real-Time in eMotion LV1 follows: same key, and optionally
-the same scale. The key lives with the song in the tracks session, so reordering the set can
-never leave the vocal tuning behind.
-
-TuneSync runs inside LV1 as a control-surface module. It needs no extra application, no
-snapshots and no Bonjour installation.
+TuneSync runs inside compatible Waves apps, including **eMotion LV1**, **SuperRack SoundGrid**
+and **SoundGrid Studio**. Put a MIDI cue at the start of each song. When the tracks start,
+your vocal channels follow the key and scale you chose. Leave a singer on a different key
+by setting their Tune instance to *Lock*.
 
 <p align="center">
   <img src="docs/images/window.png" width="420" alt="The TuneSync settings window">
@@ -36,32 +32,29 @@ snapshots and no Bonjour installation.
 - **One note, every Tune.** A Note On sets the key of every Tune RT on every input channel,
   group and FX return, including instances added during the show.
 - **Scale by CC.** A control change (CC 20 by default) selects any of Tune's 11 scales.
-- **Tempo too.** LV1's system tempo, which its tempo-synced plug-ins follow, follows the
-  playback rig's MIDI clock, or is set exactly by a CC: the value is the BPM.
+- **Tempo too.** Set the host tempo from MIDI clock or a CC where the host supports it.
 - **Bypass by CC.** CC 23 bypasses every Tune for a song sung without it, and puts them back
   in for the next one. CC 24 and CC 25 do it for one channel's Tune only.
 - **Respects Lock.** Instances switched to *Lock* on Tune's own Receive button are never touched.
 - **Keeps the spelling.** A Tune showing E♭ stays a flat key; C♯ stays a sharp key.
-- **Local or network MIDI.** Any MIDI input on the LV1 computer, opened by name and reopened
+- **Local or network MIDI.** Any MIDI input on the host computer, opened by name and reopened
   when it comes back, and/or RTP-MIDI (AppleMIDI) with several rigs in one session, for
   example a main and a backup playback machine.
 - **Finds Macs by itself.** TuneSync advertises itself through Windows' built-in DNS-SD, so it
   appears in macOS *Audio MIDI Setup → Network* without any setup on either side. An iPad or
   Mac on another VLAN, where discovery can't reach, is added by its IP address.
-- **Verified changes.** Every change is read back from LV1 and reported in one log line, for
+- **Verified changes.** Every change is read back from the host and reported in one log line, for
   example `A Natural Minor: set 2 (Ch 43 Vox 1, Ch 44 Vox 2), skipped 1 locked (Ch 45)`.
-- **Never in LV1's way.** LV1's own threads never wait on MIDI, the network or the window.
+- **Background MIDI processing.** TuneSync handles network and MIDI traffic on a worker thread.
   Measured on a show system during cues: LV1's UI thread stayed at a median of 1.7 ms.
-- **Touch-first settings.** One page with large targets, built for the touchscreens LV1 hosts
-  often use.
-- **Settings follow the show.** TuneSync's settings are saved in the LV1 show file, as LV1's
-  own MIDI surfaces' are, and come back when the show loads.
+- **Touch-first settings.** Large controls put MIDI, tempo and network settings on one page.
+- **Settings follow the show.** In LV1, save the show to recall its TuneSync settings next time.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    rig["Playback rig<br/>(tracks session)"] -- "Note On + CC 20<br/>MIDI or RTP-MIDI" --> ts["TuneSync<br/>inside eMotion LV1"]
+    rig["Playback rig<br/>(tracks session)"] -- "Note On + CC 20<br/>MIDI or RTP-MIDI" --> ts["TuneSync<br/>inside your Waves app"]
     ts -- "key + scale" --> a["Tune RT · Ch 43 · Rcv"]
     ts -- "key + scale" --> b["Tune RT · Ch 44 · Rcv"]
     ts -. "left alone" .-> c["Tune RT · Ch 45 · Lock"]
@@ -74,49 +67,57 @@ over the Tunes.
 ## Requirements
 
 - Windows 10 or 11, 64-bit, or macOS 11 or later (Intel or Apple silicon)
-- Waves eMotion LV1 (tested with 17.3.108 on Windows 11 and macOS 12, and with 16.5.189.293
-  on Windows 11)
+- A Waves host with the MixerCoreSG or MixerCore control surface interface
 - Waves Tune Real-Time in the session
-- For network MIDI from a Mac: the Mac's network session (Audio MIDI Setup)
+- A local MIDI input or an RTP-MIDI connection
 
 ## Installation
 
-Download the latest release from **[Releases](https://github.com/flaviusemil/tunesync-lv1/releases/latest)**:
-`TuneSync-<version>-setup.exe` for Windows, `TuneSync-<version>-macos.zip` for macOS.
+The [releases page](https://github.com/flaviusemil/tunesync-lv1/releases) lists available versions.
+Version 0.2.0 adds multi-app installation. Close the apps you want to update before installing.
 
 ### Windows
 
-1. Close eMotion LV1.
-2. Run `TuneSync-<version>-setup.exe` as administrator. Keep *Add TuneSync to eMotion LV1's
-   control surfaces* selected. The setup is not code-signed yet, so Windows SmartScreen may
-   warn about an unknown publisher: choose *More info → Run anyway*.
-3. Start LV1. TuneSync appears under **Setup → Control Surfaces**; its settings button opens
-   the TuneSync window.
+1. Run `TuneSync-<version>-setup.exe` as administrator.
+2. Select your Waves apps. Setup checks both Program Files folders and selects every detected
+   host by default. Clear a checkbox to leave that app unchanged.
+3. In LV1 you can let setup assign the first available control surface slot.
+   Other hosts keep their existing assignments. Follow the steps below to add TuneSync.
 
-The setup installs `TuneSync_Control.dll` into LV1's `Modules` folder. Settings and the log are
-kept in `%ProgramData%\TuneSync`. Uninstall from Windows Settings → Apps, with LV1 closed.
-
-**Settings follow the show file.** TuneSync keeps all its settings (MIDI input, RTP-MIDI and its
-remembered peers, channel, scale CC, spelling) in the LV1 show as well, as LV1's own MIDI
-surfaces do. Loading a show brings back the TuneSync settings saved with it; a show saved
-before TuneSync had none keeps the current ones and takes them in. As with any change in
-LV1, save the show to keep the settings in it. `settings.ini` holds the last ones used.
+Each selected app gets `TuneSync_Control.dll` and two tile images in its `Modules` folder.
+Settings and the log live in `%ProgramData%\TuneSync`. Remove TuneSync from Windows Settings
+→ Apps. For an unattended install in one app, pass `/HOST="SuperRack SoundGrid"`.
 
 ### macOS
 
-1. Quit eMotion LV1 and unzip `TuneSync-<version>-macos.zip`.
-2. Open Terminal in the unzipped folder (Finder: right-click the folder → *New Terminal at
-   Folder*) and run `sudo ./install.sh`. It copies `TuneSync_Control.bundle` into
-   `/Applications/Waves/eMotion LV1/Modules` and adds TuneSync to LV1's control surfaces
-   (LV1's preferences are backed up first).
-3. Start LV1. TuneSync appears under **Setup → Control Surfaces**.
+Unzip `TuneSync-<version>-macos.zip` and open Terminal in that folder.
 
-Settings and the log are kept in `/Library/Application Support/TuneSync`. `sudo ./install.sh
---remove` takes TuneSync out again. The bundle is universal (Intel and Apple silicon) and
-ad-hoc signed, not notarized; `install.sh` clears the download's quarantine flag.
+```sh
+./install.sh --list                            # preview detected apps
+sudo ./install.sh                              # install in all of them
+sudo ./install.sh --host "SoundGrid Studio"    # or choose one folder by name
+sudo ./install.sh --remove                     # uninstall, keeping settings and logs
+```
 
-In both, LV1 shows TuneSync's status beside it (**ON** in green when a MIDI input or a network
-peer is connected, **N/A** in red when not) and its own picture in **Setup → System Inventory**.
+The installer looks under `/Applications/Waves`. Set `WAVES_DIR` to use another Waves
+folder. Add `--no-surface` to skip automatic assignment in LV1. The installer backs up
+LV1 preferences before changing them. The universal bundle is ad-hoc signed and unnotarized.
+Settings and the log live in `/Library/Application Support/TuneSync` or the user's
+Application Support folder.
+
+### Choose a controller slot
+
+| App | Where to select TuneSync |
+|---|---|
+| eMotion LV1 | Setup → Control Surfaces, if the installer hasn't already added it |
+| SuperRack SoundGrid | [Setup → Inventory → Controllers](https://www.waves.com/1lib/pdf/live/superrack-v5.pdf#page=58). Select TuneSync in an empty slot and open its settings with the gear. |
+| SoundGrid Studio | Open Setup and look for the control surface slots in the inventory. |
+| SuperRack Performer | Choose TuneSync in an empty controller slot. Live operation still needs verification. |
+
+Setup recognizes the Waves mixer core and control surface driver on disk. TuneSync checks
+the host callbacks again at load time. Discovery alone doesn't verify MIDI control, tempo
+or session recall in every app version. Apps share the local defaults and log. Clear a slot
+you assigned yourself before removing the driver.
 
 ## Usage
 
@@ -156,8 +157,8 @@ Send one per channel for several (CC 24 = 43, CC 24 = 44). In the same cue, a CC
 first and then CC 25 = 43 bypasses every Tune except Ch 43's. Channels 1–127 only; Tunes on
 groups and FX returns follow CC 23.
 
-**Tempo.** TuneSync also follows MIDI clock from the playback rig, on any channel. LV1's tempo
-(the Top Bar BPM, which LV1's tempo-synced plug-ins follow) is set once the clock has been
+**Tempo.** TuneSync also follows MIDI clock from the playback rig, on any channel. The host tempo
+is set once the clock has been
 steady for about two beats, and again whenever the clock's tempo changes by half a BPM or more.
 Over RTP-MIDI the clock is timed on the sending computer's own timestamps, so Wi-Fi jitter does
 not reach the tempo. When a main and a backup rig both send clock, the first one is followed. A
@@ -200,12 +201,15 @@ docker build -t tunesync-build:1 tools/docker
 
 tools/cargo.sh test --workspace     # all tests
 tools/build-dll.sh                  # dist/TuneSync_Control.dll
-tools/wine/run-sim.sh               # the DLL against a simulated LV1, under Wine
+tools/wine/run-sim.sh               # simulated MixerCoreSG host under Wine
+tools/wine/run-sim.sh --performer   # same checks with only MixerCore.dll loaded
 tools/make-installer.sh             # dist/TuneSync-<version>-setup.exe
+tools/wine/test-installer.sh        # install, upgrade, running hosts and uninstall
 
 # macOS, no Mac needed: Apple's Rust targets and a stub-based linker (tools/mac/cc.sh).
 docker build -t tunesync-mac:1 -f tools/docker/mac.Dockerfile tools/docker
 tools/build-mac.sh                  # dist/mac/TuneSync_Control.bundle and the macOS zip
+tools/mac/test-installer.sh         # app discovery and slot tests in temporary folders
 MAC=user@host tools/mac/run-sim.sh  # the bundle against a simulated LV1, on a Mac
 ```
 
@@ -219,15 +223,25 @@ Tune instances, and drives it end to end: interface checks, an RTP-MIDI cue, Loc
 | [`crates/tunesync`](crates/tunesync) | The library: Tune tables and spelling, MIDI interpretation, discovery and apply against a `Mixer` trait, settings, log. No LV1 or OS code, so it can be embedded elsewhere. |
 | [`crates/rtpmidi`](crates/rtpmidi) | RTP-MIDI / AppleMIDI: codec and a session several peers can join. |
 | [`crates/host`](crates/host) | The runtime: worker threads, MIDI input by name, the RTP-MIDI service and DNS-SD, settings and log files. |
-| [`crates/lv1-surface`](crates/lv1-surface) | eMotion LV1's control-surface driver interface in Rust: the ABI, the exported entry points and guarded calls into LV1. |
+| [`crates/lv1-surface`](crates/lv1-surface) | The Waves control surface interface in Rust, including exports and guarded host calls. |
 | [`crates/ui`](crates/ui) | The settings window as a portable view model, with an SVG renderer for previews and tests. |
-| [`crates/control`](crates/control) | `TuneSync_Control.dll` / `TuneSync_Control.bundle`, the thin module LV1 loads, with the Direct2D (Windows) and AppKit (macOS) window. |
+| [`crates/control`](crates/control) | `TuneSync_Control.dll` / `TuneSync_Control.bundle`, the module the Waves host loads, with the Direct2D (Windows) and AppKit (macOS) window. |
 | [`crates/capi`](crates/capi) | TuneSync as a C library (`include/tunesync.h`, static or shared) for a C or C++ host. |
 | [`crates/sim`](crates/sim) | A simulated LV1 for testing the DLL (and, on a Mac, the bundle) without LV1. |
 
 The design and its decisions are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
+
+**0.2.0** detects eMotion LV1 17.3, SoundGrid Studio 14.9, SuperRack SoundGrid 15.15 and
+SuperRack Performer 15.15 on Windows. The driver has been tested with simulated mixers
+using both library names. A full live session test of this release is still pending.
+The macOS build contains Intel and Apple silicon code. The installer scripts were tested
+with temporary app folders, and the 0.2.0 bundle still needs a native Mac test.
+
+**For developers** – the C API now uses ABI 3. Recompile against the new
+[`tunesync.h`](crates/capi/include/tunesync.h). Set the new `TsMixer.show` callback to
+`NULL` for file-only settings or use it with `ts_show_loaded` to store settings in a show.
 
 TuneSync 0.1 has been tested on a live LV1 system (LV1 17.3.108, Windows 11): RTP-MIDI and
 local MIDI cues, Lock, tempo by CC, the settings window, LV1's responsiveness, the status and
@@ -257,6 +271,5 @@ in TuneSync, as defined in the Apache-2.0 license, shall be dual licensed as abo
 additional terms or conditions.
 
 TuneSync is an independent project. It is not affiliated with, endorsed by or supported by Waves
-Audio Ltd. eMotion LV1, Tune Real-Time and SoundGrid are trademarks of their respective owners.
-TuneSync communicates with LV1 through its control-surface driver interface, which was studied
-for interoperability.
+Audio Ltd. eMotion LV1, SuperRack, Tune Real-Time and SoundGrid are trademarks of their respective owners.
+TuneSync uses the Waves control surface interface, studied for interoperability.

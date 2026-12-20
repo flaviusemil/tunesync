@@ -27,7 +27,7 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "CompanyName", "Orion Technologies"
-      VALUE "FileDescription", "TuneSync - MIDI sets the key of every Waves Tune Real-Time in eMotion LV1"
+      VALUE "FileDescription", "TuneSync - MIDI control for Waves Tune Real-Time in compatible Waves apps"
       VALUE "FileVersion", "{ver}"
       VALUE "InternalName", "TuneSync_Control"
       VALUE "OriginalFilename", "TuneSync_Control.dll"

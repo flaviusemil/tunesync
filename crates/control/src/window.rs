@@ -602,7 +602,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if st.edit_shown {
                 st.commit_edit();
             }
-            st.view.back();
+            st.view.close();
             let _ = ShowWindow(hwnd, SW_HIDE);
             LRESULT(0)
         }

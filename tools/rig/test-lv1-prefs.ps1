@@ -1,7 +1,7 @@
 # test-lv1-prefs.ps1 - installer/lv1-prefs.ps1 against LV1-style preferences in a temp
 # folder (never LV1's own file), in the Windows PowerShell the installer runs it with.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File test-lv1-prefs.ps1 [-Script <lv1-prefs.ps1>]
+#   powershell -NoProfile -ExecutionPolicy RemoteSigned -File test-lv1-prefs.ps1 [-Script <lv1-prefs.ps1>]
 #
 # Prints one ok/FAIL line per check; exit 0 = every check passed. LV1 may be running: the
 # script under test skips its "LV1 is running" refusal when TUNESYNC_TEST is set.
@@ -28,7 +28,7 @@ function Prefs([string]$extra) {
     [IO.File]::WriteAllText($F, $x)
     Remove-Item "$F.before-tunesync" -EA SilentlyContinue
 }
-function Run([string]$mode) { (& powershell -NoProfile -ExecutionPolicy Bypass -File $Script $mode -Prefs $F) -join "`n" }
+function Run([string]$mode) { (& powershell -NoProfile -ExecutionPolicy RemoteSigned -File $Script $mode -Prefs $F) -join "`n" }
 # The leading comma keeps a one-entry array an array: unrolled, .Count and [0] on an XmlElement
 # would look for child elements of those names.
 function Ours { [xml]$x = Get-Content -Raw $F; , @($x.SelectNodes('/Mixer/SurfaceDrivers/SurfaceDriver') | Where-Object { $_.RelativePathFromApp -eq 'Modules\TuneSync_Control.dll' }) }

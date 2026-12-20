@@ -187,7 +187,7 @@ impl Runtime {
             let next = self.engine.tick(&mut *mixer, t0);
             let took = now_ms() - t0;
             if self.engine.status().scans != before && took > 200 {
-                self.log.add(Level::Warn, format!("a pass over LV1 took {took} ms"));
+                self.log.add(Level::Warn, format!("checking the host took {took} ms"));
             }
             if !said {
                 if let Some(why) = health.as_ref().and_then(|h| h()) {
@@ -198,7 +198,7 @@ impl Runtime {
             if let Some(on) = light.due(now_ms(), || self.connected()) {
                 if !mixer.show_connected(on) && !refused && !said {
                     refused = true;
-                    self.log.add(Level::Info, "LV1 did not take TuneSync's status: Setup -> Control Surfaces keeps showing N/A");
+                    self.log.add(Level::Info, "The host did not accept TuneSync's status. The controller may show N/A.");
                 }
             }
             self.file.flush();
@@ -245,7 +245,7 @@ impl Runtime {
         let r = std::fs::write(&tmp, to_ini(s)).and_then(|_| std::fs::rename(&tmp, &path));
         if let Err(e) = r {
             let _ = std::fs::remove_file(&tmp);
-            self.log.add(Level::Warn, format!("could not save settings.ini ({e}): the change holds until LV1 closes"));
+            self.log.add(Level::Warn, format!("could not save settings.ini ({e}): the change holds until you close the app"));
         }
     }
 
@@ -281,7 +281,7 @@ impl Runtime {
         }
     }
 
-    /// LV1 loaded a show: `ini` is the TuneSync settings kept in it, `None` when it has
+    /// Loaded a show: `ini` is the TuneSync settings kept in it, `None` when it has
     /// none (a show from before, or a new one). The show's apply and are saved as the
     /// current ones (not sent back: the show has them); without any, the current ones stay
     /// and go into the show, which keeps them when it is saved.
@@ -295,10 +295,10 @@ impl Runtime {
                 }
                 let same = shown == self.settings();
                 self.replace(|s| *s = shown);
-                self.log.add(Level::Info, format!("LV1 loaded a show: its TuneSync settings apply{}", if same { " (as they were)" } else { "" }));
+                self.log.add(Level::Info, format!("Loaded a show: its TuneSync settings apply{}", if same { " (as they were)" } else { "" }));
             }
             None => {
-                self.log.add(Level::Info, "LV1 loaded a show without TuneSync settings: the current ones stay, and go into the show (kept when it is saved)");
+                self.log.add(Level::Info, "Loaded a show without TuneSync settings: the current ones stay, and go into the show (kept when it is saved)");
                 self.to_show(&self.settings());
             }
         }

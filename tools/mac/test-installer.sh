@@ -92,7 +92,13 @@ out=$(env -u SUDO_USER HOME="$T/home" sh "$P" --add)
 check "finds ~/Library/Preferences/Waves Preferences" '[[ $out == *"Waves Preferences/LV1.Mixer SoundGrid.preferences"* ]]'
 
 # install.sh without sudo, into a fake LV1 whose Modules folder is ours
-mkdir -p "$T/lv1/Modules" "$T/zip/TuneSync_Control.bundle/Contents/MacOS"
+fake_host() {
+    local dir=$1 exe=$2
+    mkdir -p "$dir/Modules/SurfaceDriver_App.bundle" "$dir/$exe.app/Contents/Frameworks/MixerCoreSG.framework" "$dir/$exe.app/Contents/MacOS"
+    touch "$dir/$exe.app/Contents/MacOS/$exe"
+}
+fake_host "$T/lv1" "eMotion LV1"
+mkdir -p "$T/zip/TuneSync_Control.bundle/Contents/MacOS"
 echo binary > "$T/zip/TuneSync_Control.bundle/Contents/MacOS/TuneSync_Control"
 cp "$ROOT/installer/mac/install.sh" "$ROOT/installer/mac/lv1-prefs.sh" "$T/zip/"
 cp "$T/orig" "$T/home/Library/Preferences/Waves Preferences/LV1.Mixer SoundGrid.preferences"
@@ -106,4 +112,50 @@ check "install.sh --remove: preferences as before" 'cmp -s "$T/orig" "$T/home/Li
 set +e; out=$(LV1_DIR="$T/nowhere" sh "$T/zip/install.sh" 2>&1); rc=$?; set -e
 check "install.sh: no LV1 there: exit 3" '[ $rc = 3 ]'
 
+# Automatic discovery and host-specific operations. Nothing here uses /Applications.
+W="$T/Waves"
+ts() { env -u SUDO_USER -u LV1_DIR HOME="$T/home" WAVES_DIR="$W" sh "$T/zip/install.sh" "$@"; }
+binary=Modules/TuneSync_Control.bundle/Contents/MacOS/TuneSync_Control
+prefs="$T/home/Library/Preferences/Waves Preferences/LV1.Mixer SoundGrid.preferences"
+mkdir -p "$W/QRec/Modules"
+ln -s "$T/lv1" "$W/Link"
+fake_host "$W/Incomplete" "Incomplete"
+rmdir "$W/Incomplete/Modules/SurfaceDriver_App.bundle"
+if ts --list >/dev/null; then echo 'FAIL incomplete hosts'; exit 1; else rc=$?; fi
+check 'unrelated modules and linked folders ignored' '[ $rc = 3 ]'
+for h in 'SuperRack SoundGrid' 'SoundGrid Studio' 'SuperRack Performer'; do
+    fake_host "$W/$h" "$h"
+    if [ "$h" = 'SuperRack Performer' ]; then
+        fw="$W/$h/$h.app/Contents/Frameworks"
+        mv "$fw/MixerCoreSG.framework" "$fw/MixerCore.framework"
+    fi
+    ts --host "$h" >/dev/null
+    check "$h installs without LV1" '[ -f "$W/$h/$binary" ] && cmp -s "$T/orig" "$prefs"'
+    ts --host "$h" --remove >/dev/null
+    check "$h removes independently" '[ ! -e "$W/$h/$binary" ]'
+done
+fake_host "$W/eMotion LV1" 'eMotion LV1'
+fake_host "$W/Other Waves Host" 'Other Host'
+out=$(ts --list)
+check 'list shows five hosts and changes nothing' '[ "$(echo "$out" | wc -l)" -eq 5 ] && [ ! -e "$W/eMotion LV1/$binary" ]'
+mkdir "$T/bin"
+printf '%s\n' '#!/bin/sh' 'echo "/Applications/Waves/SuperRack Performer/SuperRack Performer.app/Contents/MacOS/SuperRack Performer"' > "$T/bin/ps"
+chmod +x "$T/bin/ps"
+if PATH="$T/bin:$PATH" ts >/dev/null; then echo 'FAIL running host'; exit 1; else rc=$?; fi
+check 'running host stops all copies before first write' '[ $rc = 2 ] && [ -z "$(find "$W" -name TuneSync_Control.bundle)" ]'
+PATH="$T/bin:$PATH" ts --host 'SoundGrid Studio' >/dev/null
+check 'unselected app can stay open' '[ -f "$W/SoundGrid Studio/$binary" ]'
+ts --no-surface >/dev/null
+check 'all apps, no automatic slot' '[ "$(find "$W" -name TuneSync_Control.bundle | wc -l)" -eq 5 ] && cmp -s "$T/orig" "$prefs"'
+echo update > "$T/zip/TuneSync_Control.bundle/Contents/MacOS/TuneSync_Control"
+ts >/dev/null
+ts >/dev/null
+check 'upgrade is repeatable and has one LV1 entry' '[ "$(grep -c TuneSync_Control "$prefs")" = 1 ] && [ "$(cat "$W/SuperRack Performer/$binary")" = update ]'
+if PATH="$T/bin:$PATH" ts --remove >/dev/null; then echo 'FAIL running host uninstall'; exit 1; else rc=$?; fi
+check 'uninstall preflight protects every app' '[ $rc = 2 ] && [ "$(find "$W" -name TuneSync_Control.bundle | wc -l)" -eq 5 ]'
+ts --host 'SuperRack SoundGrid' --remove >/dev/null
+check 'one removed, others intact' '[ ! -e "$W/SuperRack SoundGrid/$binary" ] && [ -f "$W/eMotion LV1/$binary" ] && [ -f "$W/SoundGrid Studio/$binary" ]'
+ts --remove >/dev/null
+check 'all removed, original LV1 prefs intact' '[ -z "$(find "$W" -name TuneSync_Control.bundle)" ] && cmp -s "$T/orig" "$prefs"'
+ts --remove >/dev/null
 [ $fail = 0 ] && echo "all checks passed" || { echo "SOME CHECKS FAILED"; exit 1; }

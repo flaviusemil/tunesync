@@ -34,8 +34,12 @@ mod imp {
         ReadProcessMemory(GetCurrentProcess(), src as *const c_void, dst as *mut c_void, n, &mut got) != 0 && got == n
     }
 
-    pub fn mixer_core_export(name: &str) -> Option<*const c_void> {
-        let dll: Vec<u16> = "MixerCoreSG.dll\0".encode_utf16().collect();
+    // SuperRack Performer uses the native mixer, other known hosts the SoundGrid one.
+    // Look up already loaded libraries only. Never load a second mixer into the host.
+    pub const MIXER_CORES: &[&str] = &["MixerCoreSG.dll", "MixerCore.dll"];
+
+    pub fn mixer_core_export(module: &str, name: &str) -> Option<*const c_void> {
+        let dll: Vec<u16> = module.encode_utf16().chain([0]).collect();
         let cname: Vec<u8> = name.bytes().chain([0]).collect();
         unsafe {
             let m = GetModuleHandleW(dll.as_ptr());
@@ -83,8 +87,10 @@ mod imp {
         true
     }
 
-    /// The process's MixerCoreSG framework exports the wrappers by name (on macOS too).
-    pub fn mixer_core_export(name: &str) -> Option<*const c_void> {
+    // The host exports its active framework's callbacks in the global namespace.
+    pub const MIXER_CORES: &[&str] = &["host"];
+
+    pub fn mixer_core_export(_module: &str, name: &str) -> Option<*const c_void> {
         let cname: Vec<u8> = name.bytes().chain([0]).collect();
         let p = unsafe { dlsym(RTLD_DEFAULT, cname.as_ptr()) };
         (!p.is_null()).then_some(p as *const c_void)

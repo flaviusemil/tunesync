@@ -234,7 +234,7 @@ pub fn interpret(msg: &[u8], channel: u8, scale_cc: u8) -> Interpreted {
             None => Interpreted {
                 kind: MsgKind::OutOfRange,
                 value: msg[2],
-                text: format!("CC {} = {} ch {ch} ignored: LV1's tempo starts at 40 BPM", msg[1], msg[2]),
+                text: format!("CC {} = {} ch {ch} ignored: minimum tempo is 40 BPM", msg[1], msg[2]),
             },
         };
     }
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!((t.kind, t.value, t.text.as_str()), (MsgKind::Tempo, 128, "CC 22 = 28 (128 BPM) ch 16"));
         let slow = i(&cc(16, 21, 30));
         assert_eq!(slow.kind, MsgKind::OutOfRange);
-        assert!(slow.text.ends_with("ignored: LV1's tempo starts at 40 BPM"), "{}", slow.text);
+        assert!(slow.text.ends_with("ignored: minimum tempo is 40 BPM"), "{}", slow.text);
         assert_eq!(i(&cc(15, 21, 68)).kind, MsgKind::Ignored, "tempo is on our channel only");
         assert_eq!(interpret(&cc(16, 21, 3), 16, 21).kind, MsgKind::Scale, "a scale CC of 21 wins");
         assert_eq!((tempo_bpm(21, 40), tempo_bpm(21, 127), tempo_bpm(21, 39)), (Some(40), Some(127), None));

@@ -482,6 +482,7 @@ fn tempo_by_cc() {
     let st = e.status();
     let set = st.tempo_set.clone().unwrap();
     assert_eq!((st.tempo, set.bpm, set.source.as_str(), set.ok), (Some(128.0), 128.0, "RTP iPad", true), "the window's Tempo tile");
+    assert_eq!((set.cue.as_str(), set.clock), ("CC 22 = 28", false), "the window names the cue that set it");
 
     // a key cue with a tempo: both, one Tune pass
     e.on_midi("RTP iPad", &cc(16, 21, 92), 2000);
@@ -498,7 +499,7 @@ fn tempo_by_cc() {
     e.on_midi("RTP iPad", &cc(16, 21, 60), 4000);
     e.tick(&mut m, 4000);
     let last = log.snapshot().last().unwrap().clone();
-    assert_eq!((last.level, last.text.as_str()), (Level::Warn, "Tempo 60 BPM did not land: LV1 took the call, reads 92 BPM"));
+    assert_eq!((last.level, last.text.as_str()), (Level::Warn, "Tempo 60 BPM did not land: host took the call, reads 92 BPM"));
     let st = e.status();
     assert_eq!((st.tempo, st.tempo_set.map(|t| (t.bpm, t.ok))), (Some(92.0), Some((60.0, false))));
 }
@@ -558,6 +559,8 @@ fn tempo_follows_midi_clock() {
     assert_eq!(l.len(), 1, "one line, not one per tick: {l:?}");
     assert_eq!((l[0].level, l[0].text.as_str()), (Level::Ok, "Tempo 128 BPM (was 120) (RTP Mac clock)"));
     assert_eq!((m.sets, e.status().last_midi_ms), (0, 0), "no Tune touched; clock is not a cue");
+    let set = e.status().tempo_set.unwrap();
+    assert_eq!((set.source.as_str(), set.cue.as_str(), set.clock), ("RTP Mac", "", true), "the window says the clock set it, and from where");
 
     // a CC tempo holds while the clock keeps its tempo...
     e.on_midi("RTP Mac", &cc(16, 22, 24), t / 1000);

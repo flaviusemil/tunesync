@@ -1,7 +1,7 @@
 //! A frame as SVG: previews of the window on Linux (rsvg-convert makes a PNG) and a
 //! readable record in tests. Text width is estimated, so an ellipsis may fall a few
 //! characters off from DirectWrite's.
-use crate::draw::{Align, Color, Font, Item};
+use crate::draw::{fit, Align, Color, Font, Item};
 use crate::view::Frame;
 
 fn col(c: Color) -> String {
@@ -10,17 +10,6 @@ fn col(c: Color) -> String {
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-fn fit(text: &str, size: f32, font: Font, width: f32) -> String {
-    let per = size * if font == Font::Mono { 0.6 } else { 0.55 };
-    let max = (width / per).floor().max(1.0) as usize;
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let mut s: String = text.chars().take(max.saturating_sub(1)).collect();
-    s.push('…');
-    s
 }
 
 pub fn to_svg(f: &Frame, w: f32, h: f32) -> String {
@@ -51,7 +40,7 @@ pub fn to_svg(f: &Frame, w: f32, h: f32) -> String {
                     "<text x=\"{x}\" y=\"{}\" font-family=\"{family}\" font-size=\"{size}\" font-weight=\"{weight}\" fill=\"{}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\">{}</text>\n",
                     r.y + r.h / 2.0,
                     col(*color),
-                    esc(&fit(text, *size, *font, r.w))
+                    esc(&fit::ellipsize(text, r.w, *size, *weight, *font))
                 );
             }
             Item::Dot { cx, cy, radius, color, glow } => {

@@ -127,7 +127,7 @@ extern "C" fn on_register(_sd: SdRef, _flags: u32, err: i32, name: *const c_char
         } else {
             g.advert = format!("failed (error {err})");
             match err {
-                ERR_POLICY_DENIED => "RTP-MIDI: macOS denied LV1 the local network (System Settings -> Privacy & Security -> Local Network): Macs won't list TuneSync by themselves".to_string(),
+                ERR_POLICY_DENIED => "RTP-MIDI: macOS denied the host app access to the local network (System Settings -> Privacy & Security -> Local Network): Macs won't list TuneSync by themselves".to_string(),
                 ERR_NAME_CONFLICT => format!("RTP-MIDI: another session on the network is already called \"{}\": rename TuneSync's session", st.name),
                 _ => format!("RTP-MIDI: advertising on the network failed (DNS-SD error {err}); on the other Mac, add this host by its address instead"),
             }

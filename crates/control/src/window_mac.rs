@@ -438,7 +438,7 @@ impl Ui {
 
     fn hide(&mut self) {
         self.commit_field();
-        self.state.back();
+        self.state.close();
         self.sh.push(|q| q.visible = false);
         unsafe { msg![(); self.win, "orderOut:", NIL => Id] };
         self.relayout();

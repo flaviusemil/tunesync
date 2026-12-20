@@ -88,6 +88,10 @@ pub struct TuneRow {
     pub ok: bool,
     /// Its insert slot is bypassed.
     pub bypassed: bool,
+    /// Its key as a pitch class (0 = C) and its scale number, when they could be read: what
+    /// Apply now opens on.
+    pub pc: Option<u8>,
+    pub scale_no: Option<u8>,
 }
 
 /// LV1's tempo, and what last set it.
@@ -95,8 +99,16 @@ pub struct TuneRow {
 pub struct TempoModel {
     /// "128", "92.5"; "" when LV1's tempo can't be read.
     pub bpm: String,
-    /// "21:04:12 · RTP iPad"; "" until TuneSync sets the tempo.
-    pub meta: String,
+    /// When TuneSync last set it, "21:04:12"; "" until it has.
+    pub stamp: String,
+    /// Who sent the last one: "RTP Playback-Mac", "MIDI MIDISPORT 2x2 In A".
+    pub source: String,
+    /// The cue that asked for it, "CC 22 = 28"; "" when MIDI clock did.
+    pub cue: String,
+    /// MIDI clock set it.
+    pub clock: bool,
+    /// The BPM the last set asked for, "132".
+    pub requested: String,
     /// The last set did not land.
     pub problem: bool,
 }
@@ -105,9 +117,26 @@ pub struct TempoModel {
 pub struct LastChange {
     /// "A Natural Minor"
     pub label: String,
-    /// "21:04:12 · RTP Playback-Mac · set 2, 1 locked"
-    pub meta: String,
+    /// "21:04:12"
+    pub stamp: String,
+    /// "RTP Playback-Mac"
+    pub source: String,
+    /// The engine's result, "set 2, 1 locked" ([`brief_line`] words it for the page).
+    pub brief: String,
     pub problem: bool,
+}
+
+/// A change's result for the page: "set 3, 1 locked" -> "set 3 Tunes · 1 locked".
+pub fn brief_line(brief: &str) -> String {
+    brief
+        .split(", ")
+        .map(|part| match part.strip_prefix("set ").and_then(|n| n.parse::<usize>().ok()) {
+            Some(1) => "set 1 Tune".to_string(),
+            Some(n) => format!("set {n} Tunes"),
+            None => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// A key value's name the way a musician reads it: "E♭", "C♯".
@@ -150,5 +179,14 @@ mod tests {
         assert_eq!(rtt(Some(0.3)), "<1 ms");
         assert_eq!(rtt(None), "");
         assert_eq!(rtt(Some(f64::NAN)), "");
+    }
+
+    #[test]
+    fn a_change_in_words() {
+        assert_eq!(brief_line("set 3, 1 locked"), "set 3 Tunes · 1 locked");
+        assert_eq!(brief_line("set 1"), "set 1 Tune");
+        assert_eq!(brief_line("set 0, 2 locked"), "set 0 Tunes · 2 locked");
+        assert_eq!(brief_line("set 2, 1 already there, 1 FAILED"), "set 2 Tunes · 1 already there · 1 FAILED");
+        assert_eq!(brief_line("no Tune RT on Ch 43"), "no Tune RT on Ch 43");
     }
 }

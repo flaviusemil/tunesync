@@ -1,10 +1,8 @@
 # TuneSync: design
 
-TuneSync is an eMotion LV1 control module that sets the key and scale of every Waves Tune
-Real-Time instance from MIDI, bypasses them (all, or one channel's) by a CC, and sets LV1's
-system tempo from MIDI clock or a CC. It is its own product with its own DLL, settings and
-installer.
-It is not part of Headlink and does not need Headlink installed. It is open source.
+TuneSync is a control surface for compatible Waves hosts. MIDI cues set the key and scale
+of Waves Tune Real-Time, bypass instances and set tempo where supported. The same driver
+runs in each app. It has no Headlink dependency.
 
 ## Why
 
@@ -251,58 +249,79 @@ the same way on Windows.
 Opened from LV1's **Setup → Control Surfaces** settings button (WMSD_ShowConfigWindow). It
 runs on its own thread with its own message loop and never on LV1's UI thread.
 
-**Layout: one page, touch-first** (2026-10-26, `docs/settings-onepage.html`; it replaces the
-tabs and collapsible-section options in `docs/settings-layout-options.html`). LV1 hosts are often
-touchscreens:
+**Layout: one page, touch-first** (2026-10-26, `docs/settings-onepage.html`; reworked
+2026-12-05 for the [updated window](images/window.png)). LV1 hosts are often touchscreens:
 - Every tap target is at least 44 px.
 - No small dropdowns and no tabs.
-- Nothing needed during a show sits below the fold.
+- The page answers "is it working?" from the top down; set-once settings live under More….
 - Details open as sheets inside the window, the way Headlink's dialogs do, never as separate
   windows. A sheet closes with Done, a tap on the dimmed page, Escape, or by pulling it down:
   by its grab bar and title, or by its rows once they are at their top. It follows the
-  finger and closes past 90 DIP or on a quick flick; a shorter pull springs back.
+  finger and closes past 90 DIP or on a quick flick; a shorter pull springs back. A sheet
+  opened from another (a keypad from RTP-MIDI or More, Tempo from More) goes back to it on
+  Done, Set, Cancel or Escape; the dimmed page and a pull close them all.
+- No text is cut. The renderers draw one line per item, so layout wraps text and keeps a
+  long name's end itself, from an estimated width (`draw::fit`). A real UI font can be ~8%
+  wider than the estimate, so text is fitted to 92% of its box (monospace is counted at its
+  widest). Worth a look on the Windows rig and the Mac with a long port name.
 
-The window is about 480 px wide. From top to bottom:
+The window is 480 px wide. From top to bottom:
 
-1. **Inputs:** two tiles, **MIDI in** (the port name) and **RTP-MIDI** (off / n peers), each
-   with a dot: green when the port is open or a peer is connected (gray was read as "not
-   connected" while a quiet peer was there), orange when the port is gone or RTP-MIDI could
-   not open, gray with no peer. MIDI arriving makes it glow, and each message sends a
-   ripple out of it, as on the RTP sheet's peers; the page itself never animates otherwise.
-   - Tapping MIDI in opens a sheet with the host's input ports as 48 px rows, plus "None". The
-     port is chosen by name and reopened when it reappears, because Windows renumbers devices.
-   - Tapping RTP-MIDI opens the RTP sheet (see RTP-MIDI below).
-2. **Mapping:** three tiles.
-   - **Channel** opens a sheet with a grid of 1-16 plus Omni. The default is 16 (builder's
-     call: Omni would also react to a keyboard on the same port).
-   - **Scale CC** opens a number sheet. The default is 20, an undefined CC.
-   - **Spelling** is a ♯/♭ switch on the page itself.
-3. **Last change:** a banner with the key and scale, the time, the source and the result
-   ("set 2, 1 locked").
-   - **Tempo** sits beside it: LV1's tempo ("128 BPM"), read about once a second, so a tap
-     tempo or a scene in LV1 shows too. "—" when it can't be read, orange when the last set
-     did not land.
-   - Tapping it opens the Tempo sheet: the tempo, when and from what TuneSync last set it,
-     and the reference: CC 21 = 40 to 127 (that BPM), CC 22 = 0 to 127 (100 + value), MIDI
-     clock followed. A CC that is also the Scale CC says so there.
-4. **Tunes:** one 44 px row per instance with its track, key, scale and a Rcv/Lock badge,
-   plus a **Rescan** button. A bypassed Tune is greyed with a **Bypass** badge beside it
-   (0.1.12). The list refreshes when the window opens and after each change.
-5. **Apply now:** Key and Scale tiles (each opens a picker sheet) and a big Apply button. It
-   checks the link at soundcheck without the tracks rig, and goes through the same apply path,
-   so Locked Tunes are skipped.
-   - The scale picker lists each scale with its CC value, so it is also the reference table.
-   - The key picker has 12 large buttons.
-6. **Log:** the last three lines, and **Full log** opens a sheet with everything (newest first,
-   timestamped) plus Copy and Clear.
+1. **Row 1:** **MIDI in** (the port name), **RTP-MIDI** (off / no peers / n peers) and
+   **Channel**. MIDI in and RTP-MIDI have a dot: green when the port is open or a peer is
+   connected (gray was read as "not connected" while a quiet peer was there), orange when the
+   port is gone or RTP-MIDI could not open, gray with no peer. MIDI arriving makes it glow, and
+   each message sends a ripple out of it; the page itself never animates otherwise. A port name
+   too long for its tile keeps its last two words ("MIDISPORT 4x4…In A"), which tell In A from
+   In B.
+   - MIDI in opens a sheet with the host's input ports as 48 px rows, plus "None". The port
+     is chosen by name and reopened when it reappears, because Windows renumbers devices.
+   - RTP-MIDI opens the RTP sheet (see RTP-MIDI below).
+   - Channel opens a grid of 1-16 plus Omni. The default is 16 (builder's call: Omni would
+     also react to a keyboard on the same port).
+2. **Last change:** the biggest thing on the page (92 px): "Last change · 21:04:12", the key
+   and scale, and "set 3 Tunes · 1 locked · from RTP Playback-Mac". Grey "No change yet"
+   says what it waits for ("a cue on channel 16 · 4 Tunes found"); orange "LV1 stopped
+   answering" says what did and didn't happen.
+   - **Tempo** sits beside it at the same height: LV1's tempo ("128 BPM"), read about once a
+     second, so a tap tempo or a scene in LV1 shows too. "—" when it can't be read, orange
+     when the last set did not land.
+   - It opens the Tempo sheet. The readout names the cue and the sender ("set 21:04:12 by
+     CC 22 = 28 · RTP Playback-Mac", "following MIDI clock from …", "132 BPM (CC 22 = 32) at
+     21:06:40 didn't land"), then the three ways a track sets the tempo, each with an example
+     (CC 21 = the BPM, 56 → 56; CC 22 = 100 + value, 28 → 128; MIDI clock followed). A CC
+     that is also the Scale CC says "Not a tempo cue" there. Done only: nothing on it is a
+     setting.
+3. **Tunes:** a header with **Apply now…** and **Rescan**, then one 46 px row per instance
+   with its track, name, key, scale and a Rcv/Lock badge. A bypassed Tune says "Bypassed" and
+   greys its key (0.1.12). The list refreshes when the window opens and after each change, and
+   scrolls. Apply now… is greyed when no Tune RT is found.
+   - **Apply now…** opens a sheet on what is playing (the most common key and scale among the
+     Rcv Tunes, marked "now"): a 6 × 2 key grid, "Keep each Tune's key", and the scales with
+     their CC values (so it is also the reference) after "Keep each Tune's scale". Its header
+     (Cancel) and its button are pinned; the button says what it will do ("Set A Harmonic
+     Minor on 3 Rcv Tunes") and is grey with a reason when it can't. It checks the link at
+     soundcheck without the tracks rig and goes through the same apply path, so Locked Tunes
+     are skipped. At 700 px the whole sheet fits; shorter, the grids scroll between header and
+     button.
+4. **Log:** the newest entries, as many as the Tunes leave room for (at least two lines); a
+   long entry wraps onto a second line under its time. **Full log** opens a sheet with
+   everything (newest first, timestamped, wrapped) plus Copy and Clear.
    - Ignored messages, such as a keyboard on another channel, get at most one summary line
      every 5 s.
    - The same lines go to `%ProgramData%\TuneSync\tunesync.log` (1 MB, one rotation).
+5. **More…:** a 48 px row ("Scale CC 20 · ♯ sharps · the cue table") opening the set-once
+   settings: **Scale CC** (a keypad; 0 to 119, default 20, an undefined CC), **Black keys**
+   (♯ Sharps / ♭ Flats: how a cue's black key is named when the Tune's key doesn't decide),
+   the **cue table** (Note, the Scale CC with every scale's number, CC 23, CC 24/25), a
+   **Tempo cues** row that opens the Tempo sheet, and the version.
 
 ### RTP-MIDI
 
 - **The sheet:** an on/off switch (off by default), the session name (default "TuneSync"),
-  the UDP port (5004), **Connected** peers and **Found on the network**.
+  the UDP port (5004), **Connected** peers, **Remembered** ones that are not connected, and
+  **Found on the network**. A remembered peer has ✕; once forgotten, its row turns into
+  "Forgot … · Undo" where it was for about 8 s.
 - **Several peers at once.** Several peers can join the same session, as AppleMIDI allows:
   one port pair, with each participant told apart by its SSRC. For example, a main and a
   backup playback rig.
@@ -320,9 +339,9 @@ The window is about 480 px wide. From top to bottom:
   - **Advertise:** while RTP is on, register `_apple-midi._udp` under the session name and
     port. "TuneSync" then appears in the Mac's Audio MIDI Setup → MIDI Network Setup →
     Directory by itself, and the Mac connects with one click.
-  - **By hand:** the sheet lists this PC's IPv4 addresses, one line each with its adapter's
-    name and the port ("192.0.2.172 (WiFi), port 5004"), the one a connected peer is reached
-    through first; loopback and 169.254 link-local addresses are left out. The list comes
+  - **By hand:** the sheet names this PC's IPv4 addresses with their adapters and the port
+    in one sentence ("By hand: 192.0.2.172 (WiFi) or 198.51.100.16 (WSG Port), port 5004."),
+    the one a connected peer is reached through first; loopback and 169.254 link-local addresses are left out. The list comes
     from the adapters themselves (GetAdaptersAddresses) and is read again every 5 s. Up to
     0.1.7 it was the address the routing table picked for 10/8, which on the rig was the
     SoundGrid port, not the WiFi the iPad was on.
@@ -661,10 +680,15 @@ the Mac version only adds a shell.
 (`tools/docker/Dockerfile`: Rust with the `x86_64-pc-windows-msvc` target, on a base with
 clang-cl, lld-link and Microsoft's CRT/SDK fetched by xwin, `tools/docker/xwin.Dockerfile`).
 
-**Install.** Copy `TuneSync_Control.dll` into `C:\Program Files (x86)\Waves\eMotion LV1\Modules`
-(this needs elevation). Then either add the surface in Setup → Control Surfaces, or have the
-installer write the `<SurfaceDriver>` preferences entry while LV1 is closed. The DLL is signed
-the same way as Headlink's, or Smart App Control blocks it.
+**Host discovery in 0.2.0.** Both installers check Waves app folders for an executable,
+MixerCoreSG or MixerCore, and SurfaceDriver_App. SuperRack Performer 15.15 uses MixerCore.dll. LV1 17.3, SuperRack SoundGrid 15.15
+and SoundGrid Studio 14.9 use MixerCoreSG.dll on Windows. The driver validates the seven mixer callbacks when the host loads it. The
+TuneSync controller type, module filename and show data key stay unchanged.
+
+Setup checks all selected apps before copying anything. The Windows uninstaller uses
+Inno's per-file log. The Mac script accepts --list, --host and --remove. In both cases
+the driver goes in each app's Modules folder. Only LV1 has an automatic assignment
+helper. Other hosts use their own inventory to assign a controller slot.
 
 **The entry's slot.** `<AssignIndex>` is the surface's slot in System Inventory → CONTROLS,
 0-based: MyRemote in slot 1 has 0, and adding TuneSync to slot 2 in LV1's GUI wrote 1 (LV1

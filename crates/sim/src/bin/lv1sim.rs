@@ -180,9 +180,12 @@ mod win {
         println!("lv1sim: data folder {}", dir.display());
 
         unsafe {
-            // LV1 has MixerCoreSG loaded before any driver.
-            let core_dll = LoadLibraryW(wide("MixerCoreSG.dll").as_ptr());
-            assert!(!core_dll.is_null(), "MixerCoreSG.dll (the fake) not found next to lv1sim.exe");
+            // Load only the requested fake mixer, before the driver.
+            let performer = std::env::args().any(|arg| arg == "--performer");
+            let core_name = if performer { "MixerCore.dll" } else { "MixerCoreSG.dll" };
+            println!("simulated host core: {core_name}");
+            let core_dll = LoadLibraryW(wide(core_name).as_ptr());
+            assert!(!core_dll.is_null(), "{core_name} fixture missing");
             let drv = LoadLibraryW(wide("TuneSync_Control.dll").as_ptr());
             assert!(!drv.is_null(), "TuneSync_Control.dll not found next to lv1sim.exe");
 
@@ -244,7 +247,8 @@ mod win {
             let create: Create = sym(drv, "WMSD_CreateControllerForType");
             let mut core_obj = [0u8; 64]; // LV1's core: opaque to the driver, passed back to the callbacks
             let t0 = Instant::now();
-            let ctrl = create(c"LV1".as_ptr() as *const u8, core_obj.as_mut_ptr() as *mut c_void, &cb, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut());
+            let host_name = if performer { c"SuperRack Performer" } else { c"LV1" };
+            let ctrl = create(host_name.as_ptr() as *const u8, core_obj.as_mut_ptr() as *mut c_void, &cb, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut());
             c.check(!ctrl.is_null(), &format!("Create returned a controller in {} ms", t0.elapsed().as_millis()));
             c.check(t0.elapsed() < Duration::from_millis(200), "Create did not block LV1's thread");
             c.check(wait_for(5000, || count()[0] > 160 * 8), &format!("the first scan ran ({} reads)", count()[0]));
@@ -431,8 +435,8 @@ mod win {
         println!("---- tunesync.log\n{log}----");
         c.check(log.contains("D Harmonic Minor: set 2") && log.contains("skipped 1 locked"), "the change is in the log");
         c.check(log.contains("Bypass on: set 2") && log.contains("Bypass off: set 2"), "the bypass is in the log");
-        c.check(log.contains("LV1 loaded a show: answered") && log.contains("LV1's mixer start"), "the answers are in the log");
-        c.check(log.contains("LV1 loaded a show without TuneSync settings") && log.contains("LV1 loaded a show: its TuneSync settings apply"), "both show loads are in the log");
+        c.check(log.contains("Show loaded: TuneSync replied") && log.contains("Mixer started: TuneSync replied"), "the answers are in the log");
+        c.check(log.contains("Loaded a show without TuneSync settings") && log.contains("Loaded a show: its TuneSync settings apply"), "both show loads are in the log");
         c.check(log.contains("Bypass on Ch 44: set 1 (Ch 44 (slot 3))") && log.contains("Bypass off Ch 44: set 1"), "one channel's bypass is in the log");
         println!("lv1sim: {} passed, {} failed", c.0, c.1);
         if c.1 == 0 {

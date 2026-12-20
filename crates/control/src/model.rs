@@ -62,23 +62,22 @@ pub fn build(rt: &Runtime, lv1_problem: Option<String>, local_ips: &[String]) ->
         },
         last: (st.changes > 0).then(|| LastChange {
             label: st.last.label.clone(),
-            meta: [st.last.stamp.as_str(), st.last.source.as_str(), st.last.brief.as_str()].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · "),
+            stamp: st.last.stamp.clone(),
+            source: st.last.source.clone(),
+            brief: st.last.brief.clone(),
             problem: st.last.problem,
         }),
-        tempo: TempoModel {
-            bpm: st.tempo.map(bpm_text).unwrap_or_default(),
-            meta: st
-                .tempo_set
-                .as_ref()
-                .map(|t| {
-                    let mut s = format!("{} · {}", t.stamp, t.source);
-                    if !t.ok {
-                        s += &format!(" · {} BPM did not land", bpm_text(t.bpm));
-                    }
-                    s
-                })
-                .unwrap_or_default(),
-            problem: st.tempo_set.as_ref().is_some_and(|t| !t.ok),
+        tempo: {
+            let set = st.tempo_set.as_ref();
+            TempoModel {
+                bpm: st.tempo.map(bpm_text).unwrap_or_default(),
+                stamp: set.map(|t| t.stamp.clone()).unwrap_or_default(),
+                source: set.map(|t| t.source.clone()).unwrap_or_default(),
+                cue: set.map(|t| t.cue.clone()).unwrap_or_default(),
+                clock: set.is_some_and(|t| t.clock),
+                requested: set.map(|t| bpm_text(t.bpm)).unwrap_or_default(),
+                problem: set.is_some_and(|t| !t.ok),
+            }
         },
         tunes: rt
             .tunes()
@@ -91,6 +90,8 @@ pub fn build(rt: &Runtime, lv1_problem: Option<String>, local_ips: &[String]) ->
                 receive: t.receive,
                 ok: t.layout_ok,
                 bypassed: t.bypassed == Some(true),
+                pc: t.key,
+                scale_no: t.scale,
             })
             .collect(),
         log: rt.log().snapshot(),

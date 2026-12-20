@@ -1,67 +1,137 @@
 #!/bin/sh
-# install.sh - install TuneSync for eMotion LV1 on this Mac, or take it out again.
-#
-#   sudo ./install.sh                 copy TuneSync_Control.bundle into LV1's Modules folder,
-#                                     make /Library/Application Support/TuneSync (settings and
-#                                     log, writable by every local user), and add TuneSync to
-#                                     LV1's control surfaces (LV1's preferences, backed up first)
-#   sudo ./install.sh --no-surface    the same, without touching LV1's preferences (then add
-#                                     TuneSync in LV1's Setup > Control Surfaces)
-#   sudo ./install.sh --remove        take the bundle and the surface entry out again
-#                                     (settings.ini and tunesync.log are kept)
-#
-# Without sudo it still works when LV1's Modules folder is yours: TuneSync then keeps its
-# settings and log in ~/Library/Application Support/TuneSync.
-# LV1 must be closed: it holds the bundle open and rewrites its preferences when it quits.
-# Set LV1_DIR when LV1 is not in /Applications/Waves/eMotion LV1.
+# Install TuneSync into Waves hosts with the MixerCoreSG control surface interface.
+# Keep LV1_DIR for existing scripts. WAVES_DIR overrides the Waves applications root.
 set -eu
-HERE=$(cd "$(dirname "$0")" && pwd)
-LV1_DIR=${LV1_DIR:-"/Applications/Waves/eMotion LV1"}
-MODULES="$LV1_DIR/Modules"
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+BASE=${WAVES_DIR:-/Applications/Waves}
 BUNDLE=TuneSync_Control.bundle
 DATA="/Library/Application Support/TuneSync"
-mode=install; surface=1
-for a in "$@"; do
-    case $a in
-        --remove) mode=remove ;;
+mode=install; surface=1; filter=
+usage() {
+    echo 'Usage: ./install.sh [--list | --remove] [--host "App name"] [--no-surface]'
+}
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --remove|--list) [ "$mode" = install ] || { usage; exit 1; }; mode=${1#--} ;;
+        --host) [ -n "${2:-}" ] && [ -z "$filter" ] || { usage; exit 1; }; filter=$2; shift ;;
         --no-surface) surface=0 ;;
-        *) sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 1 ;;
+        --help|-h) usage; exit 0 ;;
+        *) usage; exit 1 ;;
     esac
+    shift
 done
 
-if pgrep -x "eMotion LV1" >/dev/null 2>&1; then echo "eMotion LV1 is running: quit it first"; exit 2; fi
-[ -d "$MODULES" ] || { echo "no eMotion LV1 at $LV1_DIR (set LV1_DIR=... if it is elsewhere)"; exit 3; }
-root=0; [ "$(id -u)" = 0 ] && root=1
-if [ $root = 0 ] && [ ! -w "$MODULES" ]; then
-    echo "LV1's Modules folder is not writable for $(id -un): run it with sudo"; exit 1
+# Prefer the matching .app, then an unambiguous single app. Read the actual
+# executable name when available, since a host's on-disk name can differ.
+executable() {
+    folder=$1
+    app="$folder/${folder##*/}.app"
+    if [ ! -d "$app" ]; then
+        set -- "$folder"/*.app
+        [ "$#" = 1 ] && [ -d "$1" ] || return 1
+        app=$1
+    fi
+    [ ! -L "$app" ] || return 1
+    if [ "$mode" != remove ]; then
+        [ -d "$folder/Modules/SurfaceDriver_App.bundle" ] || return 1
+        [ -d "$app/Contents/Frameworks/MixerCoreSG.framework" ] ||
+            [ -d "$app/Contents/Frameworks/MixerCore.framework" ] ||
+            [ -d "$folder/Modules/MixerCoreSG.framework" ] ||
+            [ -d "$folder/Modules/MixerCore.framework" ] || return 1
+    fi
+    name=${app##*/}; name=${name%.app}
+    if [ -f "$app/Contents/Info.plist" ] && [ -x /usr/libexec/PlistBuddy ]; then
+        name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist") || return 1
+    fi
+    [ -n "$name" ] && [ -f "$app/Contents/MacOS/$name" ] || return 1
+    printf '%s\n' "$name"
+}
+
+if [ -n "${LV1_DIR:-}" ]; then set -- "$LV1_DIR"; else set -- "$BASE"/*; fi
+# Collect paths as arguments so spaces are preserved, even on macOS /bin/sh.
+for candidate do
+    shift
+    [ -z "$filter" ] || [ "${candidate##*/}" = "$filter" ] || continue
+    [ -d "$candidate/Modules" ] && [ ! -L "$candidate" ] && [ ! -L "$candidate/Modules" ] || continue
+    if [ "$mode" = remove ]; then
+        [ -d "$candidate/Modules/$BUNDLE" ] || continue
+    fi
+    executable "$candidate" >/dev/null || continue
+    set -- "$@" "$candidate"
+done
+if [ "$#" = 0 ]; then
+    if [ "$mode" = remove ]; then echo "No matching TuneSync installation found."; exit 0; fi
+    echo "No compatible Waves apps found. Check the app name or set WAVES_DIR."
+    exit 3
+fi
+for host do printf '  %s\n' "$host"; done
+[ "$mode" != list ] || exit 0
+if [ "$mode" = install ] && [ ! -f "$HERE/$BUNDLE/Contents/MacOS/TuneSync_Control" ]; then
+    echo "Missing $BUNDLE next to install.sh"; exit 1
 fi
 
-if [ $mode = remove ]; then
-    rm -rf "${MODULES:?}/$BUNDLE"
-    echo "removed $MODULES/$BUNDLE"
-    "$HERE/lv1-prefs.sh" --remove || true
-    echo "settings and log are kept in $DATA (or ~/Library/Application Support/TuneSync)"
-    exit 0
+# Check every host before changing any of them. Never stop an audio process.
+processes=$(ps -ax -o comm=) || { echo "Could not check running apps."; exit 2; }
+for host do
+    exe=$(executable "$host") || exit 3
+    if printf '%s\n' "$processes" | awk -F/ '{print $NF}' | grep -Fxq -- "$exe"; then
+        echo "Quit $exe before you continue."; exit 2
+    fi
+    [ -w "$host/Modules" ] || { echo "Cannot write to $host/Modules. Run with sudo."; exit 1; }
+    dest="$host/Modules/$BUNDLE"
+    if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest/Contents/MacOS/TuneSync_Control" ]; }; then
+        echo "Unexpected item at $dest. No changes made."; exit 1
+    fi
+done
+
+if [ "$mode" = install ]; then
+    if [ "$(id -u)" = 0 ]; then
+        mkdir -p "$DATA"
+        chgrp staff "$DATA" && chmod 2775 "$DATA"
+        echo "Settings and log in $DATA"
+    else
+        echo "Per-user settings fallback in ~/Library/Application Support/TuneSync"
+    fi
 fi
 
-[ -d "$HERE/$BUNDLE" ] || { echo "no $BUNDLE next to install.sh"; exit 1; }
-rm -rf "${MODULES:?}/$BUNDLE"
-cp -R "$HERE/$BUNDLE" "$MODULES/"
-# A bundle unpacked from a download carries the quarantine flag, and macOS would refuse
-# to load it into LV1.
-xattr -dr com.apple.quarantine "$MODULES/$BUNDLE" 2>/dev/null || true
-chmod -R go-w "$MODULES/$BUNDLE"
-echo "installed $MODULES/$BUNDLE"
+# Only LV1 has a known preferences format. Run its helper as the desktop user.
+lv1_prefs() {
+    if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
+        /usr/bin/sudo -H -u "$SUDO_USER" /bin/sh "$HERE/lv1-prefs.sh" "$1"
+    else
+        /bin/sh "$HERE/lv1-prefs.sh" "$1"
+    fi
+}
+for host do
+    exe=$(executable "$host") || exit 3
+    dest="$host/Modules/$BUNDLE"
+    if [ "$mode" = remove ]; then
+        rm -rf "$dest"
+        if [ "$exe" = "eMotion LV1" ] && [ "$surface" = 1 ]; then
+            lv1_prefs --remove || echo "Check the TuneSync slot in LV1."
+        fi
+        echo "Removed TuneSync from $exe. Settings and logs kept."
+        continue
+    fi
 
-if [ $root = 1 ]; then
-    mkdir -p "$DATA"
-    chgrp staff "$DATA" && chmod 2775 "$DATA"   # LV1 runs as the user: every local user may write
-    echo "settings and log: $DATA"
-else
-    echo "settings and log: ~/Library/Application Support/TuneSync (no sudo, so not $DATA)"
-fi
-
-if [ $surface = 1 ]; then
-    "$HERE/lv1-prefs.sh" --add || echo "LV1's control surfaces were not changed: add TuneSync in LV1's Setup > Control Surfaces"
-fi
-echo "done: start eMotion LV1; TuneSync's settings open from Setup > Control Surfaces"
+    # Stage beside the destination so a failed copy leaves the old bundle in place.
+    tmp=$(mktemp -d "$host/Modules/.tunesync.XXXXXXXX")
+    if ! cp -R "$HERE/$BUNDLE" "$tmp/new" || ! chmod -R go-w "$tmp/new"; then
+        rm -rf "$tmp"; exit 1
+    fi
+    if [ -d "$dest" ]; then mv "$dest" "$tmp/old"; fi
+    if ! mv "$tmp/new" "$dest"; then
+        if [ -d "$tmp/old" ]; then mv "$tmp/old" "$dest"; fi
+        rm -rf "$tmp"; exit 1
+    fi
+    rm -rf "$tmp"
+    echo "Installed TuneSync in $exe."
+    case "$exe" in
+        "eMotion LV1")
+            if [ "$surface" = 0 ] || ! lv1_prefs --add; then
+                echo "Select TuneSync under Setup > Control Surfaces."
+            fi ;;
+        *SuperRack*) echo "Select TuneSync in a free slot under Setup > Inventory > Controllers." ;;
+        *) echo "Select TuneSync in a free control surface slot in $exe." ;;
+    esac
+done

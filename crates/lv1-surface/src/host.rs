@@ -132,9 +132,8 @@ impl Lv1 {
     }
 }
 
-/// Is `cb` MixerCoreSG's own table? Each entry must be the address MixerCoreSG exports
-/// under its wrapper name, as the probes verified on LV1 16.5 and 17.3. A mismatch means
-/// an LV1 whose interface changed: the driver must stay passive.
+/// Require all seven pointers to come from the same mixer. Trying both
+/// libraries per entry would accidentally accept a mixed callback table.
 pub fn verify_callbacks(cb: &CoreCallbacks) -> Result<(), String> {
     let table: [Option<HostFn>; 7] = [
         cb.set_mixer_control,
@@ -145,13 +144,48 @@ pub fn verify_callbacks(cb: &CoreCallbacks) -> Result<(), String> {
         cb.get_mixer_param,
         cb.send_mixer_command,
     ];
-    for (f, name) in table.iter().zip(CALLBACK_EXPORTS) {
-        let want = os::mixer_core_export(name).ok_or_else(|| format!("MixerCoreSG does not export {name} (is this LV1?)"))?;
-        if f.map(|f| f as usize) != Some(want as usize) {
-            return Err(format!("callback {name} is not MixerCoreSG's export"));
-        }
+    let addresses = table.map(|f| f.map(|func| func as usize));
+    if matches_core(&addresses, os::MIXER_CORES, |module, name| {
+        os::mixer_core_export(module, name).map(|p| p as usize)
+    }) {
+        Ok(())
+    } else {
+        Err("no loaded mixer matches all seven control callbacks".into())
     }
-    Ok(())
+}
+
+fn matches_core(table: &[Option<usize>; 7], modules: &[&str], export: impl Fn(&str, &str) -> Option<usize>) -> bool {
+    modules.iter().any(|module| {
+        table.iter().zip(CALLBACK_EXPORTS).all(|(&ptr, name)| {
+            ptr.is_some() && ptr == export(module, name)
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_complete_table_from_one_mixer_is_accepted() {
+        let modules = ["MixerCoreSG.dll", "MixerCore.dll"];
+        let resolve = |module: &str, name: &str| {
+            let index = CALLBACK_EXPORTS.iter().position(|&n| n == name)?;
+            Some(index + if module == modules[0] { 100 } else { 200 })
+        };
+        let sg = CALLBACK_EXPORTS.map(|name| resolve(modules[0], name));
+        let native = CALLBACK_EXPORTS.map(|name| resolve(modules[1], name));
+        assert!(matches_core(&sg, &modules, resolve));
+        assert!(matches_core(&native, &modules, resolve));
+        assert!(!matches_core(&native, &modules[..1], resolve));
+        let mut mixed = sg;
+        mixed[6] = native[6];
+        assert!(!matches_core(&mixed, &modules, resolve));
+        mixed[6] = None;
+        assert!(!matches_core(&mixed, &modules, |_, name| {
+            if name == CALLBACK_EXPORTS[6] { None } else { resolve(modules[0], name) }
+        }));
+    }
 }
 
 /// Copies `n` bytes from a pointer LV1 handed us without trusting it.

@@ -178,7 +178,7 @@ fn settings_follow_the_show() {
 
     rt.stop();
     let log = std::fs::read_to_string(dir.join("tunesync.log")).unwrap();
-    assert!(log.contains("LV1 loaded a show: its TuneSync settings apply"), "{log}");
-    assert!(log.contains("LV1 loaded a show without TuneSync settings: the current ones stay"), "{log}");
+    assert!(log.contains("Loaded a show: its TuneSync settings apply"), "{log}");
+    assert!(log.contains("Loaded a show without TuneSync settings: the current ones stay"), "{log}");
     let _ = std::fs::remove_dir_all(&dir);
 }

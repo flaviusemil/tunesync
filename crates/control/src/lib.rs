@@ -1,4 +1,4 @@
-//! TuneSync_Control: the eMotion LV1 surface driver. A shim: LV1's Create starts the
+//! TuneSync_Control: the Waves control surface driver. A shim: LV1's Create starts the
 //! [`tunesync_host::Runtime`] with a [`mixer::Lv1Mixer`] on LV1's callbacks, the settings
 //! button opens the window, Destroy stops it all.
 //!
@@ -122,17 +122,17 @@ impl SurfaceDriver for TuneSync {
 
     fn create(lv1: Arc<Lv1>) -> Option<Self> {
         if RUNNING.swap(true, Ordering::SeqCst) {
-            early_line("another TuneSync surface is already running in this LV1; only the first one acts");
+            early_line("TuneSync is already active in this app. Only the first instance runs.");
             return None;
         }
         std::panic::set_hook(Box::new(|p| early_line(&format!("TuneSync panicked: {p}"))));
         let l2 = lv1.clone();
-        let health = move || l2.fault().map(|c| format!("LV1 refused a control call (exception 0x{c:08X}): TuneSync stays passive until LV1 restarts"));
+        let health = move || l2.fault().map(|c| format!("The host refused a control call (exception 0x{c:08X}): TuneSync stays passive until you restart the app"));
         let pic = picture();
         let l4 = lv1.clone();
         let show = move |ini: &str| match l4.set_show_data(&SHOW_KEY, ini.as_bytes()) {
             Ok(0) => Ok(()),
-            Ok(rc) => Err(format!("LV1 said {rc}")),
+            Ok(rc) => Err(format!("host returned {rc}")),
             Err(f) => Err(format!("fault 0x{:08X}", f.0)),
         };
         let rt = Runtime::start(
@@ -140,13 +140,13 @@ impl SurfaceDriver for TuneSync {
             Box::new(mixer::Lv1Mixer { lv1: lv1.clone(), picture: pic.clone() }),
         );
         if pic.is_empty() {
-            rt.log().add(Level::Info, format!("{PICTURE} is not beside the DLL: LV1 shows its own picture on TuneSync's tile"));
+            rt.log().add(Level::Info, format!("{PICTURE} is not beside the DLL: the host shows its own picture on TuneSync's tile"));
         }
         Some(TuneSync {
             #[cfg(any(windows, target_os = "macos"))]
             window: window::Window::new(rt.clone(), {
                 let l3 = lv1.clone();
-                Arc::new(move || l3.fault().map(|c| format!("LV1 refused a control call (0x{c:08X}); TuneSync is passive until LV1 restarts")))
+                Arc::new(move || l3.fault().map(|c| format!("The host refused a control call (0x{c:08X}); TuneSync is passive until you restart the app")))
             }),
             rt,
             lv1,
@@ -188,14 +188,14 @@ impl SurfaceDriver for TuneSync {
 
     fn answered(&self, what: Answer, rc: Result<i32, Fault>) {
         let what = match what {
-            Answer::ShowLoaded => "LV1 loaded a show",
-            Answer::MixerStarted => "LV1's mixer started",
+            Answer::ShowLoaded => "Show loaded",
+            Answer::MixerStarted => "Mixer started",
         };
         // LV1 waits up to 10 s for every surface's answer to these two.
         match rc {
-            Ok(0) => self.rt.log().add(Level::Info, format!("{what}: answered, so LV1 need not wait for TuneSync")),
-            Ok(r) => self.rt.log().add(Level::Warn, format!("{what}: LV1 refused TuneSync's answer ({r}), so it waits 10 s for TuneSync")),
-            Err(f) => self.rt.log().add(Level::Warn, format!("{what}: TuneSync's answer failed (0x{:08X}), so LV1 waits 10 s for it", f.0)),
+            Ok(0) => self.rt.log().add(Level::Info, format!("{what}: TuneSync replied")),
+            Ok(r) => self.rt.log().add(Level::Warn, format!("{what}: the host rejected TuneSync's reply ({r})")),
+            Err(f) => self.rt.log().add(Level::Warn, format!("{what}: TuneSync's answer failed (0x{:08X}), the host may wait up to 10 seconds", f.0)),
         }
     }
 }

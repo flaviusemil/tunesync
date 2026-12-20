@@ -107,11 +107,11 @@ pub unsafe fn create_controller_for_type<D: SurfaceDriver>(core: *mut c_void, cb
         let mut c = Controller::<D> { driver: None, lv1: None };
         let mut table = std::mem::MaybeUninit::<CoreCallbacks>::zeroed();
         if core.is_null() || !safe_copy(table.as_mut_ptr() as *mut u8, cb as *const u8, std::mem::size_of::<CoreCallbacks>()) {
-            D::passive("LV1 passed no surface callbacks");
+            D::passive("The host supplied no control surface callbacks");
         } else {
             let table = table.assume_init();
             match verify_callbacks(&table) {
-                Err(why) => D::passive(&format!("LV1's surface interface is not the one this driver knows ({why})")),
+                Err(why) => D::passive(&format!("Unsupported control surface interface ({why})")),
                 Ok(()) => {
                     let lv1 = Arc::new(Lv1::new(core, table));
                     c.lv1 = Some(lv1.clone());

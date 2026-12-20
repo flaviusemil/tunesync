@@ -7,7 +7,7 @@
     <key>CFBundleIdentifier</key><string>ro.oriontechnologies.tunesync.control</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>TuneSync</string>
-    <key>CFBundleGetInfoString</key><string>TuneSync @VERSION@ - MIDI sets the key of every Waves Tune Real-Time in eMotion LV1</string>
+    <key>CFBundleGetInfoString</key><string>TuneSync @VERSION@ - MIDI control for Waves Tune Real-Time in compatible Waves apps</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>@VERSION@</string>
     <key>CFBundleVersion</key><string>@VERSION@</string>

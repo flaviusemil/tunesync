@@ -31,7 +31,7 @@ pub mod json;
 /// Bumped on any incompatible change to this header. A host checks
 /// `ts_abi_version() == TS_ABI_VERSION` before `ts_start`.
 /// 2 (0.1.12): `TsSetFn` takes `channel` and `cid`, like `TsGetFn`.
-/// 3 (0.1.18): `TsMixer.show` and `ts_show_loaded`: the settings follow the host's show.
+/// 3 (0.2.0): `TsMixer.show` and `ts_show_loaded`: the settings follow the host's show.
 pub const TS_ABI_VERSION: u32 = 3;
 
 /// `ts_start` flag: do not open the MIDI input named in the settings (`midi_port`); the

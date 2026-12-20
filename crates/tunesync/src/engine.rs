@@ -33,10 +33,23 @@ pub struct TempoSet {
     pub bpm: f64,
     /// The log's time stamp when it was set.
     pub stamp: String,
-    /// "RTP iPad", "RTP Playback-Mac clock"
+    /// Who sent it: "RTP iPad", "MIDI MIDISPORT 2x2 In A".
     pub source: String,
+    /// The cue that asked for it, "CC 22 = 28"; "" when MIDI clock did.
+    pub cue: String,
+    /// MIDI clock set it.
+    pub clock: bool,
     /// LV1 read back the new tempo.
     pub ok: bool,
+}
+
+/// A tempo asked for and not yet set: the last one wins.
+#[derive(Clone, Debug, PartialEq)]
+struct PendingTempo {
+    bpm: f64,
+    source: String,
+    cue: String,
+    clock: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,8 +85,8 @@ struct State {
     last_ignored_log: Option<u64>,
     status: Status,
     tunes: Vec<TuneInstance>,
-    /// A tempo asked for and not yet set, with who asked; the last one wins.
-    tempo: Option<(f64, String)>,
+    /// A tempo asked for and not yet set; the last one wins.
+    tempo: Option<PendingTempo>,
     clock: ClockFollower,
     /// When LV1's tempo was last read for the window.
     tempo_read_ms: Option<u64>,
@@ -176,7 +189,7 @@ impl Engine {
         if let Some(c) = msg.first().and_then(|&b| Clock::from_status(b)) {
             let mut st = self.lock();
             if let Some(bpm) = st.clock.on(source, c, sent_us, now_us) {
-                st.tempo = Some((bpm, format!("{source} clock")));
+                st.tempo = Some(PendingTempo { bpm, source: source.to_string(), cue: String::new(), clock: true });
                 drop(st);
                 self.wake();
             }
@@ -205,7 +218,7 @@ impl Engine {
                 level = Level::Info;
             } else if m.kind == MsgKind::Tempo {
                 // Not a Tune change: no scan, no window; set on the next tick.
-                st.tempo = Some((f64::from(m.value), source.to_string()));
+                st.tempo = Some(PendingTempo { bpm: f64::from(m.value), source: source.to_string(), cue: format!("CC {} = {}", msg[1], msg[2]), clock: false });
                 line = Some(format!("{source} {}", m.text));
                 level = Level::Info;
                 due = true;
@@ -278,8 +291,8 @@ impl Engine {
         if let Some(l) = ignored_line.take() {
             self.log.add(Level::Info, l);
         }
-        if let Some((bpm, from)) = tempo {
-            let set = self.set_tempo(mixer, bpm, &from);
+        if let Some(p) = tempo {
+            let set = self.set_tempo(mixer, &p);
             let mut st = self.lock();
             st.status.tempo = mixer.tempo();
             st.status.tempo_set = Some(set);
@@ -330,7 +343,10 @@ impl Engine {
     }
 
     // Sets LV1's tempo and says whether it landed.
-    fn set_tempo(&self, mixer: &mut dyn Mixer, bpm: f64, from: &str) -> TempoSet {
+    fn set_tempo(&self, mixer: &mut dyn Mixer, p: &PendingTempo) -> TempoSet {
+        let bpm = p.bpm;
+        // the log names the clock as before: "(RTP Mac clock)"
+        let from = if p.clock { format!("{} clock", p.source) } else { p.source.clone() };
         let was = mixer.tempo();
         let took = mixer.set_tempo(bpm);
         let now = mixer.tempo();
@@ -344,14 +360,14 @@ impl Engine {
             _ => self.log.add(
                 Level::Warn,
                 format!(
-                    "Tempo {} BPM did not land: LV1 {}, reads {}",
+                    "Tempo {} BPM did not land: host {}, reads {}",
                     bpm_text(bpm),
                     if took { "took the call" } else { "refused the call" },
                     now.map(|n| format!("{} BPM", bpm_text(n))).unwrap_or_else(|| "nothing".into())
                 ),
             ),
         }
-        TempoSet { bpm, stamp: self.log.stamp_now(), source: from.to_string(), ok }
+        TempoSet { bpm, stamp: self.log.stamp_now(), source: p.source.clone(), cue: p.cue.clone(), clock: p.clock, ok }
     }
 
     pub fn status(&self) -> Status {

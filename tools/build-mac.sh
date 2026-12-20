@@ -1,5 +1,5 @@
 #!/bin/bash
-# build-mac.sh - TuneSync for eMotion LV1 on macOS: TuneSync_Control.bundle, universal
+# build-mac.sh - TuneSync for Waves hosts on macOS: TuneSync_Control.bundle, universal
 # (x86_64 + arm64) and ad-hoc signed, and the zip that installs it.
 #   tools/build-mac.sh [--debug]
 #
@@ -10,7 +10,7 @@
 # x86_64-apple-darwin and aarch64-apple-darwin installed).
 #
 # Writes dist/mac/:
-#   TuneSync_Control.bundle      for /Applications/Waves/eMotion LV1/Modules
+#   TuneSync_Control.bundle      for each compatible Waves app’s Modules folder
 #   TuneSync-<version>-macos.zip the bundle, install.sh, lv1-prefs.sh, README.txt
 #   rtpsend                      the stand-in playback rig (universal), for the rig test
 #   sim/lv1sim.app, sim/libmixercoresg.dylib
