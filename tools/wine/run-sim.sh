@@ -1,7 +1,7 @@
 #!/bin/bash
 # run-sim.sh - run dist/lv1sim.exe (the fake LV1 driving TuneSync_Control.dll) under Wine,
 # in Headlink's headlink-inno:1 image (Wine 8 + Xvfb). Test only.
-#   tools/wine/run-sim.sh [--window <seconds>] [--shot <png>]
+#   tools/wine/run-sim.sh [--studio|--soundgrid|--performer] [--window <seconds>] [--shot <dir>]
 # --shot takes a screenshot of the virtual screen after the window opened.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -20,7 +20,14 @@ set +e
 docker run --rm -e FONTS="${FONTS:-}" -v "$RUN":/o -w /o --entrypoint bash headlink-inno:1 -c '
   [ -n "$FONTS" ] && { apt-get update -qq >/dev/null && apt-get install -y -qq fonts-dejavu-core fonts-liberation >/dev/null 2>&1; }
   Xvfb :9 -screen 0 1280x1000x24 >/dev/null 2>&1 & export DISPLAY=:9; sleep 1
-  wine lv1sim.exe "$@" 2>/dev/null; rc=$?; chmod -R a+rw /o; exit $rc' bash "${ARGS[@]}"
+  exe="eMotion LV1.exe"
+  case " $* " in
+    *" --studio "*) exe="SoundGrid Studio.exe" ;;
+    *" --performer "*) exe="SuperRack Performer.exe" ;;
+    *" --soundgrid "*) exe="SuperRack SoundGrid.exe" ;;
+  esac
+  cp lv1sim.exe "$exe"
+  wine "$exe" "$@" 2>/dev/null; rc=$?; chmod -R a+rw /o; exit $rc' bash "${ARGS[@]}"
 rc=$?
 set -e
 if [ -n "$SHOTDIR" ]; then mkdir -p "$SHOTDIR"; cp "$RUN"/shot-*.bmp "$SHOTDIR"/ 2>/dev/null || true; fi

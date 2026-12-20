@@ -49,7 +49,21 @@ static TOUCHES: AtomicU64 = AtomicU64::new(0);
 static RELEASES: AtomicU64 = AtomicU64::new(0);
 /// The show's surface data rows, as LV1 keeps them: (driver id, mapper id) -> data.
 static ROWS: Mutex<BTreeMap<(String, String), Vec<u8>>> = Mutex::new(BTreeMap::new());
-/// How many SurfacesData (7040) params drivers sent.
+/// All host parameter calls, including any not recognized by the fixture.
+static PARAM_CALLS: AtomicU64 = AtomicU64::new(0);
+#[no_mangle]
+pub extern "C" fn fakecore_param_calls() -> u64 {
+    PARAM_CALLS.load(Ordering::SeqCst)
+}
+
+static TEMPO_READS: AtomicU64 = AtomicU64::new(0);
+static TEMPO_WRITES: AtomicU64 = AtomicU64::new(0);
+
+#[no_mangle]
+pub extern "C" fn fakecore_tempo_calls(writes: u32) -> u64 {
+    if writes != 0 { TEMPO_WRITES.load(Ordering::SeqCst) } else { TEMPO_READS.load(Ordering::SeqCst) }
+}
+
 static ROW_SETS: AtomicU64 = AtomicU64::new(0);
 /// The commands drivers sent: (command, controller).
 static COMMANDS: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
@@ -64,6 +78,9 @@ fn model() -> std::sync::MutexGuard<'static, BTreeMap<Key, BTreeMap<u32, f64>>> 
 pub extern "C" fn fakecore_reset() {
     COMMANDS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     ROWS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    PARAM_CALLS.store(0, Ordering::SeqCst);
+    TEMPO_READS.store(0, Ordering::SeqCst);
+    TEMPO_WRITES.store(0, Ordering::SeqCst);
     ROW_SETS.store(0, Ordering::SeqCst);
     let mut m = model();
     m.clear();
@@ -102,10 +119,42 @@ fn text_of(param: u32, v: f64) -> String {
     }
 }
 
+// Read Studio's wire offsets independently of the driver's conversion. Do
+// not infer the host from the incoming size: wrong layouts must fail tests.
+fn studio_host() -> bool {
+    static STUDIO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STUDIO.get_or_init(|| std::env::args().any(|a| a == "--studio"))
+}
+
+fn studio_request(b: &[u8]) -> Option<MixerControl> {
+    let u = |n: usize| u32::from_le_bytes(b[n..n+4].try_into().unwrap());
+    if u(0) != 460 || u(4) != 0 || u(0x18) != 32 || u(0x38) != 0 || u(0x1c4) != u32::MAX || u(0x1c8) != u32::MAX {
+        return None;
+    }
+    let mut c = MixerControl::new(u(0x14), u(0x20), u(0x24), u(0x28), u(0x34));
+    c.id.section_index = u(0x2c);
+    c.id.channel = u(0x30);
+    c.value = f64::from_le_bytes(b[0x3c..0x44].try_into().unwrap());
+    c.text.copy_from_slice(&b[0x44..0x1c4]);
+    Some(c)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn GetMixerControlWrapper(_core: *mut c_void, arg: *mut c_void) -> i32 {
     GETS.fetch_add(1, Ordering::SeqCst);
-    let c = &mut *(arg as *mut MixerControl);
+    if studio_host() {
+        let wire = std::slice::from_raw_parts_mut(arg.cast::<u8>(), 460);
+        let Some(mut c) = studio_request(wire) else { return 0 }; // real Studio's silent empty read
+        let rc = get_reply(&mut c);
+        wire[0x3c..0x44].copy_from_slice(&c.value.to_le_bytes());
+        wire[0x44..0x1c4].copy_from_slice(&c.text);
+        return rc;
+    }
+    if arg.cast::<u32>().read_unaligned() != 472 { return -1; }
+    get_reply(&mut *(arg as *mut MixerControl))
+}
+
+fn get_reply(c: &mut MixerControl) -> i32 {
     let id = c.id;
     c.value = 0.0;
     c.set_text("");
@@ -144,7 +193,13 @@ pub unsafe extern "C" fn GetMixerControlWrapper(_core: *mut c_void, arg: *mut c_
 
 #[no_mangle]
 pub unsafe extern "C" fn SetMixerControlWrapper(_core: *mut c_void, arg: *mut c_void) -> i32 {
-    let c = *(arg as *const MixerControl);
+    let c = if studio_host() {
+        let Some(c) = studio_request(std::slice::from_raw_parts(arg.cast::<u8>(), 460)) else { return -1 };
+        c
+    } else {
+        if arg.cast::<u32>().read_unaligned() != 472 { return -1; }
+        *(arg as *const MixerControl)
+    };
     if { c.struct_type } != 0 {
         return -1;
     }
@@ -187,7 +242,12 @@ pub extern "C" fn GetMixerAssignmentsWrapper(_: *mut c_void, _: *mut c_void) -> 
 /// other param is accepted and ignored.
 #[no_mangle]
 pub unsafe extern "C" fn SetMixerParamWrapper(_: *mut c_void, p: *mut c_void) -> i32 {
+    PARAM_CALLS.fetch_add(1, Ordering::SeqCst);
     let Some(head) = (p as *const ParamHeader).as_ref() else { return -1 };
+    if { head.type_ } == param::MIXER_SETTING_TEMPO {
+        TEMPO_WRITES.fetch_add(1, Ordering::SeqCst);
+        return 0;
+    }
     if { head.type_ } == param::SURFACES_DATA {
         let d = &*(p as *const MixerParamSurfacesData);
         if { d.merge } != 1 {
@@ -231,7 +291,12 @@ pub unsafe extern "C" fn fakecore_status(ty: *mut u8, status: *mut u8, picture: 
     st.2
 }
 #[no_mangle]
-pub extern "C" fn GetMixerParamWrapper(_: *mut c_void, _: *mut c_void) -> i32 {
+pub unsafe extern "C" fn GetMixerParamWrapper(_: *mut c_void, p: *mut c_void) -> i32 {
+    PARAM_CALLS.fetch_add(1, Ordering::SeqCst);
+    let Some(head) = (p as *const ParamHeader).as_ref() else { return -1 };
+    if { head.type_ } == param::MIXER_SETTING_TEMPO {
+        TEMPO_READS.fetch_add(1, Ordering::SeqCst);
+    }
     0
 }
 /// Takes a command as MixerCoreSG 17.3 reads a surface's reply: the command at +0x20 and

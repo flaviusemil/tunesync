@@ -180,8 +180,15 @@ impl Runtime {
     fn work(&self, mut mixer: Box<dyn Mixer + Send>, health: Option<Box<dyn Fn() -> Option<String> + Send + Sync>>) {
         let mut said = false;
         let (mut light, mut refused) = (StatusLight::default(), false);
-        self.engine.request_scan(); // the Tunes list is ready when the window first opens
+        // Studio creates the surface while the network is still starting.
+        // Wait for its first display broadcast. The callback never scans or
+        // takes an engine lock. Other hosts scan on the first tick as before.
+        let mut initial_scan = true;
         while self.run.load(Ordering::SeqCst) {
+            if initial_scan && mixer.ready_for_discovery() {
+                initial_scan = false;
+                self.engine.request_scan();
+            }
             let t0 = now_ms();
             let before = self.engine.status().scans;
             let next = self.engine.tick(&mut *mixer, t0);
@@ -194,6 +201,18 @@ impl Runtime {
                     said = true;
                     self.log.add(Level::Warn, why);
                 }
+            }
+            if !said && !mixer.supports_tempo() && self.engine.status().scans != before {
+                let tunes = self.engine.tunes();
+                let ready = tunes.iter().filter(|t| t.layout_ok).count();
+                let found = tunes.len();
+                let message = match (found, ready) {
+                    (0, _) => "No Tune RT inserts found.".to_string(),
+                    (1, 1) => "Found 1 Tune RT insert.".to_string(),
+                    (n, r) if n == r => format!("Found {n} Tune RT inserts."),
+                    _ => format!("Found {found} Tune RT. Could read {ready} of them."),
+                };
+                self.log.add(Level::Info, message);
             }
             if let Some(on) = light.due(now_ms(), || self.connected()) {
                 if !mixer.show_connected(on) && !refused && !said {

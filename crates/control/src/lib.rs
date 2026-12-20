@@ -108,6 +108,16 @@ const SHOW_KEY: ShowDataKey = ShowDataKey { driver_id: "io.github.flaviusemil.Tu
 /// One TuneSync per LV1: a second surface would fight over the MIDI port and UDP 5004.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+// Both Studio 14.9 and LV1 load MixerCoreSG.dll. Studio can handle the
+// plug-in controls, but faults on GetMixerParam(4019) and SetMixerParam(7031).
+// Do not use the mixer parameter interface for tempo, status or show data there.
+fn controls_only() -> bool {
+    static STUDIO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STUDIO.get_or_init(|| cfg!(windows) && std::env::current_exe().ok().as_deref()
+        .and_then(std::path::Path::file_name)
+        .is_some_and(|name| name.eq_ignore_ascii_case("SoundGrid Studio.exe")))
+}
+
 pub struct TuneSync {
     rt: Arc<Runtime>,
     lv1: Arc<Lv1>,
@@ -116,6 +126,8 @@ pub struct TuneSync {
 }
 
 impl SurfaceDriver for TuneSync {
+    fn studio14_controls() -> bool { controls_only() }
+
     fn info() -> DriverInfo {
         DriverInfo { name: "TuneSync", category: "Surface", type_: SURFACE_TYPE }
     }
@@ -127,8 +139,10 @@ impl SurfaceDriver for TuneSync {
         }
         std::panic::set_hook(Box::new(|p| early_line(&format!("TuneSync panicked: {p}"))));
         let l2 = lv1.clone();
-        let health = move || l2.fault().map(|c| format!("The host refused a control call (exception 0x{c:08X}): TuneSync stays passive until you restart the app"));
-        let pic = picture();
+        let health = move || l2.fault_report();
+        let studio = controls_only();
+        let title = if studio { format!("TuneSync {VERSION} (SoundGrid Studio, local settings)") } else { format!("TuneSync {VERSION}") };
+        let pic = if studio { String::new() } else { picture() };
         let l4 = lv1.clone();
         let show = move |ini: &str| match l4.set_show_data(&SHOW_KEY, ini.as_bytes()) {
             Ok(0) => Ok(()),
@@ -136,10 +150,10 @@ impl SurfaceDriver for TuneSync {
             Err(f) => Err(format!("fault 0x{:08X}", f.0)),
         };
         let rt = Runtime::start(
-            RuntimeConfig { health: Some(Box::new(health)), show: Some(Box::new(show)), ..RuntimeConfig::new(data_dir(), format!("TuneSync {VERSION}")) },
-            Box::new(mixer::Lv1Mixer { lv1: lv1.clone(), picture: pic.clone() }),
+            RuntimeConfig { health: Some(Box::new(health)), show: if studio { None } else { Some(Box::new(show)) }, ..RuntimeConfig::new(data_dir(), title) },
+            Box::new(mixer::Lv1Mixer { lv1: lv1.clone(), picture: pic.clone(), controls_only: studio }),
         );
-        if pic.is_empty() {
+        if !studio && pic.is_empty() {
             rt.log().add(Level::Info, format!("{PICTURE} is not beside the DLL: the host shows its own picture on TuneSync's tile"));
         }
         Some(TuneSync {
@@ -158,6 +172,10 @@ impl SurfaceDriver for TuneSync {
     }
 
     fn show_config_window(&self) {
+        // Refresh on reopening the controller, e.g. after changing shows.
+        if controls_only() && self.lv1.controls_ready() {
+            self.rt.rescan();
+        }
         #[cfg(any(windows, target_os = "macos"))]
         self.window.show();
     }
@@ -179,7 +197,7 @@ impl SurfaceDriver for TuneSync {
     }
 
     fn show_data_key() -> Option<ShowDataKey> {
-        Some(SHOW_KEY)
+        (!controls_only()).then_some(SHOW_KEY)
     }
 
     fn show_loaded(&self, data: Option<Vec<u8>>) {

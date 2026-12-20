@@ -179,6 +179,7 @@ mod win {
         std::fs::write(dir.join("settings.ini"), format!("[tune-remote]\nrtp_enabled=1\nrtp_port={PORT}\nchannel=16\nscale_cc=20\n")).unwrap();
         println!("lv1sim: data folder {}", dir.display());
 
+        let studio = std::env::args().any(|arg| arg == "--studio");
         unsafe {
             // Load only the requested fake mixer, before the driver.
             let performer = std::env::args().any(|arg| arg == "--performer");
@@ -247,17 +248,53 @@ mod win {
             let create: Create = sym(drv, "WMSD_CreateControllerForType");
             let mut core_obj = [0u8; 64]; // LV1's core: opaque to the driver, passed back to the callbacks
             let t0 = Instant::now();
-            let host_name = if performer { c"SuperRack Performer" } else { c"LV1" };
+            let soundgrid = std::env::args().any(|arg| arg == "--soundgrid");
+            let host_name = if studio {
+                c"SoundGrid Studio"
+            } else if performer {
+                c"SuperRack Performer"
+            } else if soundgrid {
+                c"SuperRack SoundGrid"
+            } else {
+                c"eMotion LV1"
+            };
+            println!("simulated app: {}", host_name.to_string_lossy());
             let ctrl = create(host_name.as_ptr() as *const u8, core_obj.as_mut_ptr() as *mut c_void, &cb, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut());
             c.check(!ctrl.is_null(), &format!("Create returned a controller in {} ms", t0.elapsed().as_millis()));
             c.check(t0.elapsed() < Duration::from_millis(200), "Create did not block LV1's thread");
+            let display: unsafe extern "C" fn(*mut c_void, *const c_void) -> i32 = sym(drv, "WMSD_ControllerDisplayUpdate");
+            let mut display_data = [0u8; 472];
+            if studio {
+                // In Studio the driver is created long before the show is ready.
+                display_data[..4].copy_from_slice(&472_u32.to_le_bytes());
+                display(ctrl, display_data.as_ptr().cast());
+                std::thread::sleep(Duration::from_millis(350));
+                c.check(count() == [0; 4], "Studio waits for a valid broadcast without querying empty slots");
+                display_data[..4].copy_from_slice(&460_u32.to_le_bytes());
+                display(ctrl, display_data.as_ptr().cast());
+            }
             c.check(wait_for(5000, || count()[0] > 160 * 8), &format!("the first scan ran ({} reads)", count()[0]));
-            wait_for(2000, || !status().0.is_empty());
-            let s0 = status();
-            c.check(s0 == ("TuneSync".into(), "N/A".into(), 0xFF0000), &format!("Control Surfaces shows {s0:?} before anything connects"));
-            // build-dll.sh puts the picture beside the DLL, as the installer does
-            let pic = status_and_picture().1;
-            c.check(pic.ends_with("\\tunesync-surface.png") && std::path::Path::new(&pic).is_file(), &format!("the tile picture is sent: {pic}"));
+            let param_calls: unsafe extern "C" fn() -> u64 = sym(core_dll, "fakecore_param_calls");
+            if studio {
+                c.check(param_calls() == 0, "Studio scan has no host parameter calls");
+                std::thread::sleep(Duration::from_millis(100));
+                let baseline = count();
+                for _ in 0..20 {
+                    display(ctrl, display_data.as_ptr().cast());
+                }
+                std::thread::sleep(Duration::from_millis(350));
+                c.check(baseline == count() && baseline[1..] == [0; 3],
+                    "Studio automatically scans just once without sending any plug-in changes");
+                c.check(status_and_picture().1.is_empty(), "Studio skips tile picture");
+            } else {
+                wait_for(2000, || !status().0.is_empty());
+                let s0 = status();
+                c.check(s0 == ("TuneSync".into(), "N/A".into(), 0xFF0000), &format!("Control Surfaces shows {s0:?} before anything connects"));
+                // build-dll.sh puts the picture beside the DLL, as the installer does
+                let pic = status_and_picture().1;
+                c.check(pic.ends_with("\\tunesync-surface.png") && std::path::Path::new(&pic).is_file(), &format!("the tile picture is sent: {pic}"));
+
+            }
 
             // LV1 waits up to 10 s for every surface at its mixer start (message 36) and at each
             // show load (the surface data, 7040 with flag 0x4): both answered with the
@@ -302,8 +339,13 @@ mod win {
                 let n = show_row(c"io.github.flaviusemil.TuneSync".as_ptr(), c"TuneSync".as_ptr(), b.as_mut_ptr(), b.len());
                 (n >= 0).then(|| String::from_utf8_lossy(&b[..(n as usize).min(4096)]).into_owned())
             };
-            let pushed = wait_for(2000, || our_row().is_some_and(|r| r.starts_with("[tune-remote]") && r.contains("channel=16\n")));
-            c.check(pushed, &format!("a show without TuneSync's row gets the current settings: {:?}", our_row()));
+            if studio {
+                c.check(our_row().is_none() && show_sets() == 0, "Studio does not write settings to a show");
+            } else {
+                let pushed = wait_for(2000, || our_row().is_some_and(|r| r.starts_with("[tune-remote]") && r.contains("channel=16\n")));
+                c.check(pushed, &format!("a show without TuneSync's row gets the current settings: {:?}", our_row()));
+
+            }
 
             // A playback rig joins the session and sends the cue.
             let rig = Session::new();
@@ -314,13 +356,19 @@ mod win {
                 rig.peers().iter().any(|p| p.state == PeerState::Connected)
             });
             c.check(joined, "a rig joined TuneSync's RTP-MIDI session");
-            let on = wait_for(2000, || {
-                rig.poll(5);
-                status().1 == "ON"
-            });
-            c.check(on && status().2 == 0x00FF00, &format!("Control Surfaces shows {:?} once the rig is connected", status()));
+            if studio {
+                c.check(status().0.is_empty(), "Studio has no status tile update");
+            } else {
+                let on = wait_for(2000, || {
+                    rig.poll(5);
+                    status().1 == "ON"
+                });
+                c.check(on && status().2 == 0x00FF00, &format!("Control Surfaces shows {:?} once the rig is connected", status()));
+            }
+            let tempo_calls: unsafe extern "C" fn(u32) -> u64 = sym(core_dll, "fakecore_tempo_calls");
+            c.check((tempo_calls(0) == 0) == studio, "host-specific startup tempo read");
             let t1 = Instant::now();
-            rig.send(&[&[0xBF, 20, 4], &[0x9F, 62, 100]]);
+            rig.send(&[&[0xBF, 22, 28], &[0xBF, 20, 4], &[0x9F, 62, 100]]);
             let applied = wait_for(3000, || {
                 rig.poll(5);
                 // key and scale: each Control lands on its own, a moment apart
@@ -370,6 +418,9 @@ mod win {
             });
             c.check(back, "CC 25 = 44: Ch 44 in again");
 
+            let (reads, writes) = (tempo_calls(0), tempo_calls(1));
+            c.check(if studio { reads == 0 && writes == 0 } else { reads > 0 && writes == 1 },
+                &format!("tempo after CC 22 and plug-in cues: reads={reads}, writes={writes}"));
             let preset: Preset = sym(drv, "WMSD_GetPreset");
             let mut size = 0u32;
             preset(ctrl, std::ptr::null_mut(), 0, &mut size, std::ptr::null_mut(), 0);
@@ -420,8 +471,16 @@ mod win {
             let load = MixerParamSurfacesData { head: h, valid: 1, merge: 0, entries: MemObj { ptr: entries.as_mut_ptr() as *mut u8, size: 2 * 0x1E0, cap: 2 * 0x1E0 } };
             let sets = show_sets();
             param_changed(ctrl, &load as *const MixerParamSurfacesData as *const c_void);
-            let applied = wait_for(2000, || std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default().contains("channel=5\n"));
-            c.check(applied, "a show's own TuneSync settings apply and are saved (channel 16 -> 5)");
+            if studio {
+                let local = std::fs::read_to_string(dir.join("settings.ini")).unwrap();
+                c.check(wait_for(2000, || sent().len() == 3), "Studio acknowledges show events");
+                wait_for(300, || false);
+                c.check(local.contains("channel=16\n") && std::fs::read_to_string(dir.join("settings.ini")).unwrap() == local,
+                    "Studio keeps local settings when the show contains another channel");
+            } else {
+                let applied = wait_for(2000, || std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default().contains("channel=5\n"));
+                c.check(applied, "a show's own TuneSync settings apply and are saved (channel 16 -> 5)");
+            }
             wait_for(300, || false);
             c.check(show_sets() == sets, "and are not sent back to the show");
 
@@ -429,6 +488,9 @@ mod win {
             let destroy: Destroy = sym(drv, "WMSD_DestroyController");
             let t3 = Instant::now();
             destroy(ctrl, false);
+            if studio {
+                c.check(param_calls() == 0, &format!("Studio mixer parameter calls through shutdown: {}", param_calls()));
+            }
             c.check(t3.elapsed() < Duration::from_millis(3000), &format!("Destroy finished in {} ms", t3.elapsed().as_millis()));
         }
         let log = std::fs::read_to_string(dir.join("tunesync.log")).unwrap_or_default();
@@ -436,7 +498,18 @@ mod win {
         c.check(log.contains("D Harmonic Minor: set 2") && log.contains("skipped 1 locked"), "the change is in the log");
         c.check(log.contains("Bypass on: set 2") && log.contains("Bypass off: set 2"), "the bypass is in the log");
         c.check(log.contains("Show loaded: TuneSync replied") && log.contains("Mixer started: TuneSync replied"), "the answers are in the log");
-        c.check(log.contains("Loaded a show without TuneSync settings") && log.contains("Loaded a show: its TuneSync settings apply"), "both show loads are in the log");
+        let version = env!("CARGO_PKG_VERSION");
+        c.check(log.contains(&format!("TuneSync {version}")) && !log.contains("Studio fix "), "candidate version and clean startup label");
+        c.check(log.contains("(SoundGrid Studio, local settings)") == studio, "only Studio selects local-only settings");
+        if studio {
+            c.check(!log.contains("Loaded a show") && log.contains("Found 3 Tune RT inserts."),
+                "Studio scan detected all three plug-ins and ignored show settings");
+            c.check(!log.contains("Studio IDs:") && !log.contains("Studio Ch1") && !log.contains("No Tune RT inserts found."),
+                "Studio shows a clean log without a premature empty scan");
+        } else {
+            c.check(!log.contains("Studio IDs:"), "Studio diagnostic disabled for other hosts");
+            c.check(log.contains("Loaded a show without TuneSync settings") && log.contains("Loaded a show: its TuneSync settings apply"), "both show loads are in the log");
+        }
         c.check(log.contains("Bypass on Ch 44: set 1 (Ch 44 (slot 3))") && log.contains("Bypass off Ch 44: set 1"), "one channel's bypass is in the log");
         println!("lv1sim: {} passed, {} failed", c.0, c.1);
         if c.1 == 0 {

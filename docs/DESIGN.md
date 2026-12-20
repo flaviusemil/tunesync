@@ -690,6 +690,16 @@ Inno's per-file log. The Mac script accepts --list, --host and --remove. In both
 the driver goes in each app's Modules folder. Only LV1 has an automatic assignment
 helper. Other hosts use their own inventory to assign a controller slot.
 
+**SoundGrid Studio 14.9 on Windows (0.2.1).** Studio 14.9.0.566 and LV1 both
+advertise surface interface 6. Studio uses a 460-byte control, with the type at
+0x14, address at 0x18, value at 0x3c and text at 0x44. LV1 uses 472 bytes. The
+adapter only runs in SoundGrid Studio.exe and waits for a 460-byte control
+broadcast. The worker scans once on readiness and refreshes on window open.
+The usual identity, parameter layout, Lock, read-back and first-fault checks
+still apply. Studio skips the mixer parameters for tempo, controller status
+and show data. Settings stay local. The Wine Studio fixture interprets the
+byte offsets independently and tests delayed startup and repeated broadcasts.
+
 **The entry's slot.** `<AssignIndex>` is the surface's slot in System Inventory → CONTROLS,
 0-based: MyRemote in slot 1 has 0, and adding TuneSync to slot 2 in LV1's GUI wrote 1 (LV1
 16.5, Flavius' workstation, 2026-12-01). LV1's own GUI driver has 4294967295, which LV1 saves

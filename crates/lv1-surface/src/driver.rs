@@ -47,6 +47,7 @@ pub struct DriverInfo {
 }
 
 pub trait SurfaceDriver: Send + Sync + Sized + 'static {
+    fn studio14_controls() -> bool { false }
     fn info() -> DriverInfo;
     /// LV1 created a surface and its callback table is MixerCoreSG's own. `None` = this
     /// surface stays passive (say why yourself).
@@ -72,6 +73,23 @@ pub trait SurfaceDriver: Send + Sync + Sized + 'static {
     /// LV1 loaded a show: this surface's row in it, `None` when the show has none. Called
     /// from a thread of its own once LV1 was answered.
     fn show_loaded(&self, _data: Option<Vec<u8>>) {}
+}
+
+/// # Safety
+/// Controller from create_controller_for_type, display data supplied by the
+/// mixer. Studio readiness belongs to the individual controller instance.
+pub unsafe fn display_update<D: SurfaceDriver>(ctrl: *mut c_void, control: *const c_void) {
+    if !D::studio14_controls() || control.is_null() {
+        return;
+    }
+    let Some(lv1) = (ctrl as *const Controller<D>).as_ref().and_then(|c| c.lv1.as_deref()) else { return };
+    if lv1.controls_ready() {
+        return;
+    }
+    let mut bytes = [0; 4];
+    if safe_copy(bytes.as_mut_ptr(), control.cast(), bytes.len()) {
+        lv1.observe_display_size(u32::from_le_bytes(bytes));
+    }
 }
 
 /// What LV1 holds as the controller pointer.
@@ -113,7 +131,7 @@ pub unsafe fn create_controller_for_type<D: SurfaceDriver>(core: *mut c_void, cb
             match verify_callbacks(&table) {
                 Err(why) => D::passive(&format!("Unsupported control surface interface ({why})")),
                 Ok(()) => {
-                    let lv1 = Arc::new(Lv1::new(core, table));
+                    let lv1 = Arc::new(Lv1::new(core, table).with_studio14_controls(D::studio14_controls()));
                     c.lv1 = Some(lv1.clone());
                     c.driver = D::create(lv1);
                 }
@@ -368,9 +386,9 @@ macro_rules! export_surface_driver {
             pub extern "C" fn WMSD_MixerAssignmentsChanged(_: *mut c_void, _: *const c_void) -> i32 {
                 0
             }
-            /// Every control LV1 broadcasts: not read.
             #[no_mangle]
-            pub extern "C" fn WMSD_ControllerDisplayUpdate(_: *mut c_void, _: *const c_void) -> i32 {
+            pub unsafe extern "C" fn WMSD_ControllerDisplayUpdate(ctrl: *mut c_void, control: *const c_void) -> i32 {
+                $crate::driver::display_update::<$d>(ctrl, control);
                 0
             }
             #[no_mangle]

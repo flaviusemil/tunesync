@@ -18,11 +18,11 @@
 
 ---
 
-TuneSync works in **eMotion LV1**, **SuperRack SoundGrid** and **SuperRack Performer**
-on Windows. [See the tested versions and macOS status](#status).
+TuneSync runs in **eMotion LV1**, **SuperRack SoundGrid**, **SuperRack Performer**
+and **SoundGrid Studio** on Windows. [See tested versions and limitations](#status).
 
-> **SoundGrid Studio users** — Leave Studio unchecked in Windows Setup for 0.2.0.
-> TuneSync can stop responding to cues as soon as Studio loads it.
+> **SoundGrid Studio on Windows** requires TuneSync 0.2.1 or later. Leave Studio
+> unchecked if you are installing 0.2.0.
 
 Put a MIDI cue at the start of each song. When the tracks start, your vocal channels
 follow the key and scale you chose. Leave a singer on a different key by setting
@@ -83,7 +83,7 @@ over the Tunes.
 ## Installation
 
 The [releases page](https://github.com/flaviusemil/tunesync/releases) lists available versions.
-Version 0.2.0 adds multi-app installation. Close the apps you want to update before installing.
+Close the Waves apps you want to update before running the installer.
 
 ### Windows
 
@@ -120,7 +120,7 @@ Application Support folder.
 |---|---|
 | eMotion LV1 | Setup → Control Surfaces, if the installer hasn't already added it |
 | SuperRack SoundGrid | [Setup → Inventory → Controllers](https://www.waves.com/1lib/pdf/live/superrack-v5.pdf#page=58). Select TuneSync in an empty slot and open its settings with the gear. |
-| SoundGrid Studio | Leave TuneSync unassigned in Studio for 0.2.0. See the [startup issue](#status). |
+| SoundGrid Studio | In 0.2.1 on Windows, open Setup and select TuneSync in an empty Controls slot. Open its settings with the gear. |
 | SuperRack Performer | Choose TuneSync in an empty controller slot. |
 
 Setup recognizes the Waves mixer core and control surface driver on disk. TuneSync checks
@@ -210,7 +210,9 @@ docker build -t tunesync-build:1 tools/docker
 
 tools/cargo.sh test --workspace     # all tests
 tools/build-dll.sh                  # dist/TuneSync_Control.dll
-tools/wine/run-sim.sh               # simulated MixerCoreSG host under Wine
+tools/wine/run-sim.sh               # eMotion LV1
+tools/wine/run-sim.sh --soundgrid   # SuperRack SoundGrid
+tools/wine/run-sim.sh --studio      # Studio 14.9, delayed startup and shorter controls
 tools/wine/run-sim.sh --performer   # same checks with only MixerCore.dll loaded
 tools/make-installer.sh             # dist/TuneSync-<version>-setup.exe
 tools/wine/test-installer.sh        # install, upgrade, running hosts and uninstall
@@ -242,16 +244,21 @@ The design and its decisions are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
 
-**TuneSync 0.2.0 on Windows 11**
+**Windows 11 workstation tests**
 
-| Waves app | Tested version | Result |
+| Waves app | Tested version | TuneSync build tested |
 |---|---|---|
-| eMotion LV1 | 17.3.135.220 | Working |
-| SuperRack SoundGrid | 15.15.12.13 | Working |
-| SuperRack Performer | 15.15.12.13 | Working |
-| SoundGrid Studio | 14.9.0.566 | Startup failure |
+| eMotion LV1 | 17.3.135.220 | 0.2.0 |
+| SuperRack SoundGrid | 15.15.12.13 | 0.2.0 |
+| SuperRack Performer | 15.15.12.13 | 0.2.0 |
+| SoundGrid Studio | 14.9.0.566 | 0.2.1 development build |
 
-**SoundGrid Studio** — TuneSync can catch an access violation (`0xC0000005`) during a control call at startup. It then displays “Host stopped responding” and stops sending commands for the rest of that session. Leave Studio unchecked in Windows Setup. If you already installed it, leave TuneSync unassigned in Studio until this is resolved.
+**SoundGrid Studio 14.9 on Windows.** TuneSync 0.2.1 waits for Studio to load its
+mixer before looking for inserts. We verified automatic discovery, manual key
+and scale changes, incoming RTP-MIDI notes and bypass with Waves Tune Real-Time
+16.7.33.189. Studio keeps settings on the computer. Tempo control, show recall
+and the controller status indicator are unavailable in Studio. If the slot
+shows N/A, open the settings window to see the connection and insert list.
 
 **macOS** — The 0.2.0 bundle includes Intel and Apple silicon builds. The installer
 passed tests with temporary app folders. Testing in Waves apps on a Mac is still pending

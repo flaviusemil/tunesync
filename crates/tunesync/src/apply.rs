@@ -32,6 +32,14 @@ pub trait Mixer {
     }
     /// The track's user name, "" when it has none.
     fn track_name(&mut self, track_type: u32, track_index: u32) -> String;
+    /// Some hosts create the driver before the session is available.
+    fn ready_for_discovery(&self) -> bool {
+        true
+    }
+    /// A host can expose plug-in controls without a working tempo parameter.
+    fn supports_tempo(&self) -> bool {
+        true
+    }
     /// LV1's system tempo in BPM; `None` when it can't be read.
     fn tempo(&mut self) -> Option<f64> {
         None

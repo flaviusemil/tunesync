@@ -46,6 +46,7 @@ pub fn build(rt: &Runtime, lv1_problem: Option<String>, local_ips: &[String]) ->
         .collect();
     Model {
         version: crate::VERSION.to_string(),
+        controls_only: crate::controls_only(),
         settings: rt.settings(),
         midi_ports: rt.midi_ports(),
         midi_open: rt.midi_open(),

@@ -7,6 +7,7 @@ use tunesync::settings::Settings;
 pub struct Model {
     /// "0.1.0"
     pub version: String,
+    pub controls_only: bool,
     pub settings: Settings,
     /// The host's MIDI inputs, in its order.
     pub midi_ports: Vec<String>,

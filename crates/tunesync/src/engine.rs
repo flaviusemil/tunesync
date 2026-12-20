@@ -291,7 +291,13 @@ impl Engine {
         if let Some(l) = ignored_line.take() {
             self.log.add(Level::Info, l);
         }
-        if let Some(p) = tempo {
+        // Discard tempo cues for hosts without this capability, including clock.
+        // Never ask those mixers for a BPM, even on the first scan.
+        if !mixer.supports_tempo() {
+            if read_tempo {
+                self.lock().tempo_read_ms = Some(now_ms);
+            }
+        } else if let Some(p) = tempo {
             let set = self.set_tempo(mixer, &p);
             let mut st = self.lock();
             st.status.tempo = mixer.tempo();

@@ -171,6 +171,93 @@ impl MixerControl {
     }
 }
 
+// SoundGrid Studio 14.9 on Windows advertises the same surface interface
+// version as LV1. Its control has no 12-byte extension after sender.
+// Keep this representation local to the guarded call boundary.
+#[repr(C, packed)]
+pub(crate) struct Studio14Control {
+    size: u32,
+    struct_type: u32,
+    flags: u32,
+    sender: u64,
+    ctl_type: u32,
+    id: ControlId,
+    value_type: u32,
+    value: f64,
+    text: [u8; 0x180],
+    grp_type: u32,
+    grp_index: u32,
+}
+
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<Studio14Control>() == 0x1cc);
+    assert!(offset_of!(Studio14Control, ctl_type) == 0x14);
+    assert!(offset_of!(Studio14Control, id) == 0x18);
+    assert!(offset_of!(Studio14Control, value_type) == 0x38);
+    assert!(offset_of!(Studio14Control, value) == 0x3c);
+    assert!(offset_of!(Studio14Control, text) == 0x44);
+    assert!(offset_of!(Studio14Control, grp_type) == 0x1c4);
+};
+
+impl Studio14Control {
+    pub(crate) fn encode(c: &MixerControl) -> Self {
+        Self {
+            size: std::mem::size_of::<Self>() as u32, struct_type: c.struct_type,
+            flags: c.flags, sender: c.sender, ctl_type: c.ctl_type, id: c.id,
+            value_type: c.value_type, value: c.value, text: c.text,
+            grp_type: c.grp_type, grp_index: c.grp_index,
+        }
+    }
+
+    pub(crate) fn read_into(&self, c: &mut MixerControl) -> bool {
+        let (got, want) = (self.id, c.id);
+        if self.size != std::mem::size_of::<Self>() as u32 || self.struct_type != c.struct_type ||
+            got.size != want.size || got.track_type != want.track_type || got.track_index != want.track_index ||
+            got.section != want.section || got.section_index != want.section_index ||
+            got.channel != want.channel || got.control_id != want.control_id {
+            return false;
+        }
+        c.value_type = self.value_type;
+        c.value = self.value;
+        c.text = self.text;
+        true
+    }
+}
+
+#[cfg(test)]
+mod studio14_tests {
+    use super::*;
+    #[test]
+    fn shorter_response_preserves_the_logical_address_and_value() {
+        let mut c = MixerControl::new(ctl::CONTROL, track::CH, 43, section::PLUGINS, 11);
+        c.id.section_index = 2;
+        c.id.channel = 40;
+        let mut reply = Studio14Control::encode(&c);
+        assert_eq!({ reply.size }, 460);
+        assert_eq!({ reply.id.section_index }, 2);
+        reply.value = 6.0;
+        reply.text[..2].copy_from_slice(b"Eb");
+        assert!(reply.read_into(&mut c));
+        assert_eq!({ c.size }, 472);
+        assert_eq!({ c.value }, 6.);
+        assert_eq!(c.text(), "Eb");
+    }
+    #[test]
+    fn mismatched_response_cannot_identify_a_tune() {
+        let mut c = MixerControl::new(ctl::CONTROL, track::CH, 0, section::PLUGINS, 1);
+        c.id.section_index = 0;
+        let mut reply = Studio14Control::encode(&c);
+        reply.text[..4].copy_from_slice(b"LVLM");
+        reply.id.section_index = 1;
+        assert!(!reply.read_into(&mut c));
+        reply.id.section_index = 0;
+        reply.size = 472;
+        assert!(!reply.read_into(&mut c));
+        assert_eq!(c.text(), "");
+    }
+}
+
 /// `wvMixerNS::WEMixerParamType`: what a WSMixerParam's +0x28 names.
 ///
 /// Decoded from MixerCoreSG-win.dll 17.3.50's `ToString(WEMixerParamType)` (the same table
