@@ -22,7 +22,7 @@ pub fn sample() -> Model {
     };
     Model {
         version: env!("CARGO_PKG_VERSION").into(),
-        controls_only: false,
+        studio14: false,
         settings: Settings { midi_port: "MIDISPORT 2x2 In A".into(), rtp_enabled: true, ..Default::default() },
         midi_ports: vec!["MIDISPORT 2x2 In A".into(), "WING USB MIDI".into()],
         midi_open: "MIDISPORT 2x2 In A".into(),

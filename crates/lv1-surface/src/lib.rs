@@ -16,6 +16,7 @@ pub mod abi;
 pub mod driver;
 pub mod host;
 mod os;
+mod studio14;
 
 pub use driver::{DriverInfo, ShowDataKey, SurfaceDriver};
 pub use host::{Fault, Lv1};

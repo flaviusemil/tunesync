@@ -263,20 +263,54 @@ mod win {
             c.check(!ctrl.is_null(), &format!("Create returned a controller in {} ms", t0.elapsed().as_millis()));
             c.check(t0.elapsed() < Duration::from_millis(200), "Create did not block LV1's thread");
             let display: unsafe extern "C" fn(*mut c_void, *const c_void) -> i32 = sym(drv, "WMSD_ControllerDisplayUpdate");
+            let param_calls: unsafe extern "C" fn() -> u64 = sym(core_dll, "fakecore_param_calls");
+            type Bcast = unsafe extern "C" fn(*mut c_void, *const c_void) -> i32;
+            let param_changed: Bcast = sym(drv, "WMSD_MixerParamWasChanged");
             let mut display_data = [0u8; 472];
-            if studio {
-                // In Studio the driver is created long before the show is ready.
-                display_data[..4].copy_from_slice(&472_u32.to_le_bytes());
-                display(ctrl, display_data.as_ptr().cast());
-                std::thread::sleep(Duration::from_millis(350));
-                c.check(count() == [0; 4], "Studio waits for a valid broadcast without querying empty slots");
-                display_data[..4].copy_from_slice(&460_u32.to_le_bytes());
-                display(ctrl, display_data.as_ptr().cast());
+            let mismatch = std::env::args().any(|arg| arg == "--mismatch");
+            let early = studio && !mismatch;
+            if early {
+                // Studio may wait on the session reply before broadcasting
+                // any display control. Acknowledge now, seed settings later.
+                let mut first = [0u8; 0x46];
+                first[4] = 2;
+                first[8] = 4;
+                first[0x1c..0x20].copy_from_slice(&7040u32.to_le_bytes());
+                first[0x28] = 1;
+                param_changed(ctrl, first.as_ptr().cast());
+                let commands: unsafe extern "C" fn(*mut u64, usize) -> usize = sym(core_dll, "fakecore_commands");
+                let mut values = [0u64; 2];
+                c.check(wait_for(1000, || commands(values.as_mut_ptr(), 1) == 1) && values == [4034, ctrl as u64],
+                    "Studio session reply precedes the first display frame");
+            }
+            let short = studio != mismatch;
+            let size: u32 = if short { 460 } else { 472 };
+            let addr = if short { 0x18 } else { 0x24 };
+            display_data[..4].copy_from_slice(&size.to_le_bytes());
+            // Wrong type, truncated ID, impossible lengths: no mixer probes.
+            display(ctrl, display_data.as_ptr().cast());
+            display_data[addr..addr+4].copy_from_slice(&32u32.to_le_bytes());
+            display_data[4] = 2;
+            display(ctrl, display_data.as_ptr().cast());
+            display_data[4] = 0;
+            display_data[..4].copy_from_slice(&444u32.to_le_bytes());
+            display(ctrl, display_data.as_ptr().cast());
+            std::thread::sleep(Duration::from_millis(350));
+            c.check(count() == [0; 4] && param_calls() == 0, "no early reads, writes or status messages before a valid control");
+            display_data[..4].copy_from_slice(&size.to_le_bytes());
+            display(ctrl, display_data.as_ptr().cast());
+            if mismatch {
+                std::thread::sleep(Duration::from_millis(700));
+                c.check(count() == [0; 4] && param_calls() == 0, "conflicting host layout stays passive");
+                let destroy: Destroy = sym(drv, "WMSD_DestroyController");
+                destroy(ctrl, false);
+                let log = std::fs::read_to_string(dir.join("tunesync.log")).unwrap_or_default();
+                c.check(log.contains("Unexpected Waves control format"), "a mismatched layout has an explanation");
+                println!("lv1sim: {} passed, {} failed", c.0, c.1);
+                return if c.1 == 0 { 0 } else { 1 };
             }
             c.check(wait_for(5000, || count()[0] > 160 * 8), &format!("the first scan ran ({} reads)", count()[0]));
-            let param_calls: unsafe extern "C" fn() -> u64 = sym(core_dll, "fakecore_param_calls");
             if studio {
-                c.check(param_calls() == 0, "Studio scan has no host parameter calls");
                 std::thread::sleep(Duration::from_millis(100));
                 let baseline = count();
                 for _ in 0..20 {
@@ -285,8 +319,8 @@ mod win {
                 std::thread::sleep(Duration::from_millis(350));
                 c.check(baseline == count() && baseline[1..] == [0; 3],
                     "Studio automatically scans just once without sending any plug-in changes");
-                c.check(status_and_picture().1.is_empty(), "Studio skips tile picture");
-            } else {
+            }
+            {
                 wait_for(2000, || !status().0.is_empty());
                 let s0 = status();
                 c.check(s0 == ("TuneSync".into(), "N/A".into(), 0xFF0000), &format!("Control Surfaces shows {s0:?} before anything connects"));
@@ -306,18 +340,27 @@ mod win {
                 let n = commands(v.as_mut_ptr(), 16).min(16);
                 (0..n).map(|i| (v[2 * i] as u32, v[2 * i + 1])).collect::<Vec<_>>()
             };
-            type Bcast = unsafe extern "C" fn(*mut c_void, *const c_void) -> i32;
-            let param_changed: Bcast = sym(drv, "WMSD_MixerParamWasChanged");
             let message_sent: Bcast = sym(drv, "WMSD_MixerMessageSent");
             let bcast = |type_: u32, flags: u32| {
                 let mut b = [0u8; 0x80];
                 let h: [u8; 0x35] = std::mem::transmute(ParamHeader::new(type_));
-                b[..0x35].copy_from_slice(&h);
+                if studio {
+                    b[4] = 2;
+                    b[0x1c..0x20].copy_from_slice(&type_.to_le_bytes());
+                    b[0x20..0x24].copy_from_slice(&u32::MAX.to_le_bytes());
+                    b[0x28] = 1;
+                } else {
+                    b[..0x35].copy_from_slice(&h);
+                }
                 b[8..12].copy_from_slice(&flags.to_le_bytes());
                 b
             };
             let mut msg = [0u8; 0x80];
             msg[0x20..0x24].copy_from_slice(&36u32.to_le_bytes());
+            let early_sets: unsafe extern "C" fn() -> u64 = sym(core_dll, "fakecore_show_sets");
+            if early {
+                c.check(early_sets() == 1, "first empty Studio session seeded exactly once when ready");
+            }
             let t1 = Instant::now();
             message_sent(ctrl, msg.as_ptr() as *const c_void);
             for (t, fl) in [(7040, 4), (7040, 0), (7034, 4)] {
@@ -326,11 +369,12 @@ mod win {
             let me = ctrl as u64;
             let both = wait_for(2000, || {
                 let s = sent();
-                s.contains(&(4059, me)) && s.contains(&(4034, me))
+                (studio || s.contains(&(4059, me))) && s.iter().filter(|&&v| v == (4034, me)).count() == 1 + usize::from(early)
             });
-            c.check(both, &format!("LV1's mixer start and show load answered in {} ms: {:?}", t1.elapsed().as_millis(), sent()));
+            c.check(both, &format!("Required host messages answered in {} ms: {:?}", t1.elapsed().as_millis(), sent()));
             wait_for(300, || false);
-            c.check(sent().len() == 2, "nothing else answered");
+            let expected = if studio { 1 + usize::from(early) } else { 2 };
+            c.check(sent().len() == expected, "nothing else answered");
             // That show had no TuneSync row: the current settings go into it.
             let show_row: unsafe extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char, *mut u8, usize) -> isize = sym(core_dll, "fakecore_show_row");
             let show_sets: unsafe extern "C" fn() -> u64 = sym(core_dll, "fakecore_show_sets");
@@ -339,9 +383,7 @@ mod win {
                 let n = show_row(c"io.github.flaviusemil.TuneSync".as_ptr(), c"TuneSync".as_ptr(), b.as_mut_ptr(), b.len());
                 (n >= 0).then(|| String::from_utf8_lossy(&b[..(n as usize).min(4096)]).into_owned())
             };
-            if studio {
-                c.check(our_row().is_none() && show_sets() == 0, "Studio does not write settings to a show");
-            } else {
+            {
                 let pushed = wait_for(2000, || our_row().is_some_and(|r| r.starts_with("[tune-remote]") && r.contains("channel=16\n")));
                 c.check(pushed, &format!("a show without TuneSync's row gets the current settings: {:?}", our_row()));
 
@@ -356,9 +398,7 @@ mod win {
                 rig.peers().iter().any(|p| p.state == PeerState::Connected)
             });
             c.check(joined, "a rig joined TuneSync's RTP-MIDI session");
-            if studio {
-                c.check(status().0.is_empty(), "Studio has no status tile update");
-            } else {
+            {
                 let on = wait_for(2000, || {
                     rig.poll(5);
                     status().1 == "ON"
@@ -366,7 +406,19 @@ mod win {
                 c.check(on && status().2 == 0x00FF00, &format!("Control Surfaces shows {:?} once the rig is connected", status()));
             }
             let tempo_calls: unsafe extern "C" fn(u32) -> u64 = sym(core_dll, "fakecore_tempo_calls");
-            c.check((tempo_calls(0) == 0) == studio, "host-specific startup tempo read");
+            let bpm: unsafe extern "C" fn() -> f64 = sym(core_dll, "fakecore_bpm");
+            c.check(wait_for(2000, || tempo_calls(0) > 0) && bpm() == 120.0, "startup tempo read, no write");
+            if studio {
+                let sync: unsafe extern "C" fn(u64) -> u64 = sym(core_dll, "fakecore_sync");
+                for mode in [1, 2, 3] {
+                    let before = sync(mode);
+                    rig.send(&[&[0xBF, 21, 100]]);
+                    let checked = wait_for(1800, || { rig.poll(5); sync(mode) > before });
+                    wait_for(100, || false);
+                    c.check(checked && bpm() == 120.0 && tempo_calls(1) == 0, &format!("sync mode {mode} prevents changes"));
+                }
+                sync(0);
+            }
             let t1 = Instant::now();
             rig.send(&[&[0xBF, 22, 28], &[0xBF, 20, 4], &[0x9F, 62, 100]]);
             let applied = wait_for(3000, || {
@@ -419,7 +471,7 @@ mod win {
             c.check(back, "CC 25 = 44: Ch 44 in again");
 
             let (reads, writes) = (tempo_calls(0), tempo_calls(1));
-            c.check(if studio { reads == 0 && writes == 0 } else { reads > 0 && writes == 1 },
+            c.check(reads > 0 && writes == 1 && bpm() == 128.0,
                 &format!("tempo after CC 22 and plug-in cues: reads={reads}, writes={writes}"));
             let preset: Preset = sym(drv, "WMSD_GetPreset");
             let mut size = 0u32;
@@ -470,17 +522,27 @@ mod win {
             h.f08[0] = 4;
             let load = MixerParamSurfacesData { head: h, valid: 1, merge: 0, entries: MemObj { ptr: entries.as_mut_ptr() as *mut u8, size: 2 * 0x1E0, cap: 2 * 0x1E0 } };
             let sets = show_sets();
-            param_changed(ctrl, &load as *const MixerParamSurfacesData as *const c_void);
             if studio {
-                let local = std::fs::read_to_string(dir.join("settings.ini")).unwrap();
-                c.check(wait_for(2000, || sent().len() == 3), "Studio acknowledges show events");
-                wait_for(300, || false);
-                c.check(local.contains("channel=16\n") && std::fs::read_to_string(dir.join("settings.ini")).unwrap() == local,
-                    "Studio keeps local settings when the show contains another channel");
+                // Assemble this session independently of the driver's 41-byte header.
+                let mut b = bcast(7040, 4);
+                b[0x29] = 1;
+                b[0x2e..0x36].copy_from_slice(&(entries.as_ptr() as u64).to_le_bytes());
+                b[0x36..0x3e].copy_from_slice(&0x3c0u64.to_le_bytes());
+                b[0x3e..0x46].copy_from_slice(&0x3c0u64.to_le_bytes());
+                let mut malformed = b;
+                malformed[0x36] -= 1;
+                param_changed(ctrl, malformed.as_ptr().cast());
+                c.check(wait_for(2000, || sent().len() == expected + 1), "malformed session acknowledged");
+                wait_for(150, || false);
+                c.check(show_sets() == sets && std::fs::read_to_string(dir.join("settings.ini")).unwrap() == ini,
+                    "malformed rows do not replace settings or seed defaults");
+                param_changed(ctrl, b.as_ptr().cast());
+                c.check(wait_for(2000, || sent().len() == expected + 2), "valid Studio session acknowledged");
             } else {
-                let applied = wait_for(2000, || std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default().contains("channel=5\n"));
-                c.check(applied, "a show's own TuneSync settings apply and are saved (channel 16 -> 5)");
+                param_changed(ctrl, &load as *const MixerParamSurfacesData as *const c_void);
             }
+            let applied = wait_for(2000, || std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default().contains("channel=5\n"));
+            c.check(applied, "a session's TuneSync settings apply and are saved (channel 16 -> 5)");
             wait_for(300, || false);
             c.check(show_sets() == sets, "and are not sent back to the show");
 
@@ -488,22 +550,21 @@ mod win {
             let destroy: Destroy = sym(drv, "WMSD_DestroyController");
             let t3 = Instant::now();
             destroy(ctrl, false);
-            if studio {
-                c.check(param_calls() == 0, &format!("Studio mixer parameter calls through shutdown: {}", param_calls()));
-            }
             c.check(t3.elapsed() < Duration::from_millis(3000), &format!("Destroy finished in {} ms", t3.elapsed().as_millis()));
         }
         let log = std::fs::read_to_string(dir.join("tunesync.log")).unwrap_or_default();
         println!("---- tunesync.log\n{log}----");
         c.check(log.contains("D Harmonic Minor: set 2") && log.contains("skipped 1 locked"), "the change is in the log");
         c.check(log.contains("Bypass on: set 2") && log.contains("Bypass off: set 2"), "the bypass is in the log");
-        c.check(log.contains("Show loaded: TuneSync replied") && log.contains("Mixer started: TuneSync replied"), "the answers are in the log");
+        c.check(log.contains("Show loaded: TuneSync replied") && log.contains("Mixer started: TuneSync replied") != studio, "the answers are in the log");
+        c.check(!log.contains("could not save settings.ini") && !log.contains("TuneSync is passive"), "settings persisted without a host fault");
         let version = env!("CARGO_PKG_VERSION");
         c.check(log.contains(&format!("TuneSync {version}")) && !log.contains("Studio fix "), "candidate version and clean startup label");
-        c.check(log.contains("(SoundGrid Studio, local settings)") == studio, "only Studio selects local-only settings");
+        c.check(log.contains("(SoundGrid Studio)") == studio, "Studio is identified");
         if studio {
-            c.check(!log.contains("Loaded a show") && log.contains("Found 3 Tune RT inserts."),
-                "Studio scan detected all three plug-ins and ignored show settings");
+            c.check(log.contains("Studio tempo read: 120 BPM.") && log.contains("Tempo 128 BPM"), "tempo read and MIDI write both verified by the driver");
+            c.check(log.contains("Loaded a show: its TuneSync settings apply") && log.contains("Found 3 Tune RT inserts."),
+                "Studio detected three plug-ins and restored session settings");
             c.check(!log.contains("Studio IDs:") && !log.contains("Studio Ch1") && !log.contains("No Tune RT inserts found."),
                 "Studio shows a clean log without a premature empty scan");
         } else {

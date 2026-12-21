@@ -246,6 +246,13 @@ The design and its decisions are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
 
+**Windows 0.2.2 candidate.** SoundGrid Studio 14.9 gains the tempo tile,
+controller status and per-session TuneSync settings. To let CC 21, CC 22
+or MIDI clock set the tempo, turn off DAW tempo sync in Studio. TuneSync
+leaves the tempo alone if it cannot confirm that sync is off. Save a test
+session and reopen it to check recall before using it in a show.
+The public downloads above still point to the last released builds.
+
 **TuneSync 0.2.1 on Windows 11**
 
 | Waves app | Tested version | Local RTP-MIDI and manual controls |
@@ -258,8 +265,8 @@ The design and its decisions are documented in [docs/DESIGN.md](docs/DESIGN.md).
 **SoundGrid Studio 14.9 on Windows.** TuneSync 0.2.1 waits for Studio to load its
 mixer before looking for inserts. We verified automatic discovery, manual key
 and scale changes, incoming RTP-MIDI notes and bypass with Waves Tune Real-Time
-16.7.33.189. Studio keeps settings on the computer. Tempo control, show recall
-and the controller status indicator are unavailable in Studio. If the slot
+16.7.33.189. In 0.2.1, Studio keeps settings on the computer. Tempo, show recall
+and controller status are unavailable in that version. If the slot
 shows N/A, open the settings window to see the connection and insert list.
 
 **macOS** — The Windows Studio fix is unavailable on macOS. The 0.2.0

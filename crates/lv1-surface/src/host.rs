@@ -12,13 +12,13 @@
 //! - After the first fault, every later call is refused: the driver stays
 //!   passive rather than poke a core that just faulted.
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 use crate::abi::{param, ControlId, CoreCallbacks, HostFn, MixerCommand, MixerControl, MixerParamDouble, MixerParamSurfaceStatus, ShowData, CALLBACK_EXPORTS};
 use crate::abi::Studio14Control;
 use crate::driver::ShowDataKey;
-use crate::os;
+use crate::{os, studio14};
 
 /// A call into LV1 faulted (the exception code on Windows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,11 +53,17 @@ struct CallFault {
     operation: Operation,
 }
 
+// Per controller. Messages are inspected passively, never by trying
+// both formats on a live mixer. A conflict stays passive until restart.
+const WAITING: u8 = 0;
+const CONFIRMED: u8 = 1;
+const MISMATCH: u8 = 2;
+
 pub struct Lv1 {
     core: *mut c_void,
     cb: CoreCallbacks,
     studio14: bool,
-    studio_ready: AtomicBool,
+    layout: AtomicU8,
     first_fault: OnceLock<CallFault>,
     shut: AtomicBool,
     calls: AtomicU64,
@@ -72,22 +78,37 @@ impl Lv1 {
     /// # Safety
     /// `core` and `cb` must be what LV1 passed to `WMSD_CreateControllerForType`.
     pub unsafe fn new(core: *mut c_void, cb: CoreCallbacks) -> Lv1 {
-        Lv1 { core, cb, studio14: false, studio_ready: AtomicBool::new(false), first_fault: OnceLock::new(), shut: AtomicBool::new(false), calls: AtomicU64::new(0) }
+        Lv1 { core, cb, studio14: false, layout: AtomicU8::new(CONFIRMED), first_fault: OnceLock::new(), shut: AtomicBool::new(false), calls: AtomicU64::new(0) }
     }
 
     pub(crate) fn with_studio14_controls(mut self, enabled: bool) -> Self {
         self.studio14 = enabled;
+        if enabled || cfg!(windows) {
+            self.layout = AtomicU8::new(WAITING);
+        }
         self
     }
 
     pub fn controls_ready(&self) -> bool {
-        !self.studio14 || self.studio_ready.load(Ordering::Acquire)
+        self.layout.load(Ordering::Acquire) == CONFIRMED
     }
 
-    pub(crate) fn observe_display_size(&self, size: u32) {
-        if self.studio14 && size == std::mem::size_of::<Studio14Control>() as u32 {
-            self.studio_ready.store(true, Ordering::Release);
-        }
+    pub(crate) fn waiting_for_layout(&self) -> bool {
+        self.layout.load(Ordering::Acquire) == WAITING
+    }
+
+    // The parameter constructor writes zero in its size field. Infer the
+    // family from the actual control size plus its nested address size.
+    pub(crate) fn observe_display(&self, bytes: &[u8; 40]) {
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        if word(4) != 0 { return; }
+        let short = match word(0) as usize {
+            n if n == std::mem::size_of::<Studio14Control>() && word(0x18) == 32 => true,
+            n if n == std::mem::size_of::<MixerControl>() && word(0x24) == 32 => false,
+            _ => return,
+        };
+        let state = if short == self.studio14 { CONFIRMED } else { MISMATCH };
+        let _ = self.layout.compare_exchange(WAITING, state, Ordering::AcqRel, Ordering::Acquire);
     }
 
     // Only the control API changes here. Never use this layout for a mixer
@@ -106,6 +127,10 @@ impl Lv1 {
     fn call(&self, f: Option<HostFn>, arg: *mut c_void, operation: Operation) -> Result<i32, Fault> {
         if let Some(first) = self.first_fault.get() {
             return Err(Fault(first.code));
+        }
+        let layout = self.layout.load(Ordering::Acquire);
+        if layout == MISMATCH || (layout == WAITING && !matches!(operation, Operation::Command(_))) {
+            return Ok(-1);
         }
         if self.shut.load(Ordering::SeqCst) || self.core.is_null() {
             return Err(Fault(0));
@@ -149,6 +174,15 @@ impl Lv1 {
     /// GetMixerParam of a double-valued param ([`crate::abi::param`]). LV1 writes the whole
     /// struct for the type with no size check, so it gets room to spare.
     pub fn get_param_double(&self, type_: u32) -> Result<Option<f64>, Fault> {
+        if self.studio14 {
+            if !self.controls_ready() || type_ != param::MIXER_SETTING_TEMPO {
+                return Ok(None);
+            }
+            let mut p = studio14::Scalar::new(type_, f64::NAN);
+            let rc = self.call(self.cb.get_mixer_param, studio14::ptr(&mut p), Operation::Param("GetMixerParam", type_))?;
+            let bpm = p.bpm;
+            return Ok((rc == 0 && p.head.id == type_ && bpm.is_finite() && bpm > 0.0).then_some(bpm));
+        }
         #[repr(C, packed)]
         struct Roomy {
             p: MixerParamDouble,
@@ -162,6 +196,20 @@ impl Lv1 {
 
     /// SetMixerParam of a double-valued param. Ok(LV1's return code; 0 = taken).
     pub fn set_param_double(&self, type_: u32, value: f64) -> Result<i32, Fault> {
+        if self.studio14 {
+            if !self.controls_ready() || type_ != param::MIXER_SETTING_TEMPO || !value.is_finite() || value <= 0.0 {
+                return Ok(-1);
+            }
+            // Never disable Studio DAW sync. Re-check immediately before a write.
+            let mut sync = studio14::Scalar::new(studio14::SYNC_TEMPO, f64::NAN);
+            let rc = self.call(self.cb.get_mixer_param, studio14::ptr(&mut sync),
+                Operation::Param("GetMixerParam", studio14::SYNC_TEMPO))?;
+            if rc != 0 || !sync.manual_tempo() {
+                return Ok(-1);
+            }
+            let mut p = studio14::Scalar::new(type_, value);
+            return self.call(self.cb.set_mixer_param, studio14::ptr(&mut p), Operation::Param("SetMixerParam", type_));
+        }
         let mut p = MixerParamDouble::new(type_, value);
         self.call(self.cb.set_mixer_param, &mut p as *mut MixerParamDouble as *mut c_void, Operation::Param("SetMixerParam", type_))
     }
@@ -172,6 +220,13 @@ impl Lv1 {
     /// picture every time: an empty one brings LV1's back. `surface_type` is the type
     /// `WMSD_GetAvailableControllerInfo` gave. Ok(0) = LV1 found the surface.
     pub fn set_surface_status(&self, surface_type: &str, status: &str, color: u32, picture: &str) -> Result<i32, Fault> {
+        if self.studio14 {
+            if !self.controls_ready() {
+                return Ok(-1);
+            }
+            let mut p = studio14::Status::new(surface_type, status, color, picture);
+            return self.call(self.cb.set_mixer_param, studio14::ptr(&mut *p), Operation::Param("SetMixerParam", param::SURFACE_STATUS));
+        }
         let mut p = MixerParamSurfaceStatus::new(surface_type, status, color, picture);
         self.call(self.cb.set_mixer_param, &mut *p as *mut MixerParamSurfaceStatus as *mut c_void, Operation::Param("SetMixerParam", param::SURFACE_STATUS))
     }
@@ -181,11 +236,27 @@ impl Lv1 {
     /// Ok(LV1's return code; 0 = taken).
     pub fn set_show_data(&self, key: &ShowDataKey, data: &[u8]) -> Result<i32, Fault> {
         let mut d = ShowData::new(key.driver_id, key.mapper_id, key.version, data);
+        if self.studio14 {
+            if !self.controls_ready() {
+                return Ok(-1);
+            }
+            let mut session = d.studio_session();
+            return self.call(self.cb.set_mixer_param, studio14::ptr(&mut session), Operation::Param("SetMixerParam", param::SURFACES_DATA));
+        }
         self.call(self.cb.set_mixer_param, d.param_ptr(), Operation::Param("SetMixerParam", param::SURFACES_DATA))
     }
 
     /// SendMixerCommand. Ok(LV1's return code).
     pub fn send_command(&self, c: &MixerCommand) -> Result<i32, Fault> {
+        if self.studio14 {
+            // A load may precede the first display update. Studio waits for
+            // this reply even while its plug-in controls are unavailable.
+            if c.command != crate::abi::command::SURFACE_DATA_PROCESSED || c.controller == 0 {
+                return Ok(-1);
+            }
+            let mut ack = studio14::Ack::new(c.controller);
+            return self.call(self.cb.send_mixer_command, studio14::ptr(&mut ack), Operation::Command(c.command));
+        }
         let mut copy = Box::new(*c); // 0x451 bytes, and never our caller's memory
         self.call(self.cb.send_mixer_command, &mut *copy as *mut MixerCommand as *mut c_void, Operation::Command(c.command))
     }
@@ -197,6 +268,9 @@ impl Lv1 {
 
     /// Format once on the worker, outside the host callback.
     pub fn fault_report(&self) -> Option<String> {
+        if self.layout.load(Ordering::Acquire) == MISMATCH {
+            return Some("Unexpected Waves control format. TuneSync is passive until restart.".to_string());
+        }
         self.first_fault.get().map(|f| {
             format!("Host call #{} failed (0x{:08X}) in {}. TuneSync is passive until restart.", f.number, f.code, f.operation)
         })

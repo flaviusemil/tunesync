@@ -36,6 +36,10 @@ pub trait Mixer {
     fn ready_for_discovery(&self) -> bool {
         true
     }
+    /// Include scan results in the log for hosts with delayed discovery.
+    fn log_discovery(&self) -> bool {
+        false
+    }
     /// A host can expose plug-in controls without a working tempo parameter.
     fn supports_tempo(&self) -> bool {
         true

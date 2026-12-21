@@ -793,15 +793,11 @@ pub fn layout(m: &Model, v: &View, w: f32, h: f32) -> Frame {
     y += TILE_H + GAP;
 
     // ---- row 2: the last change (or what is wrong), LV1's tempo beside it
-    if m.controls_only {
-        hero(&mut b, m, Rect::new(PAD, y, cw, HERO_H));
-    } else {
-        hero(&mut b, m, Rect::new(PAD, y, cw - TEMPO_W - 10.0, HERO_H));
-        let t = &m.tempo;
-        // the number and a small "BPM": "121.4 BPM" at 16 DIP doesn't fit the tile
-        let (tempo, unit, tempo_col) = if t.bpm.is_empty() { ("—", "", DIM) } else { (t.bpm.as_str(), "BPM", if t.problem { WARN } else { FG }) };
-        b.tile_unit(Rect::new(w - PAD - TEMPO_W, y, TEMPO_W, HERO_H), "Tempo", tempo, unit, tempo_col, None, Hit::TempoTile);
-    }
+    hero(&mut b, m, Rect::new(PAD, y, cw - TEMPO_W - 10.0, HERO_H));
+    let t = &m.tempo;
+    // the number and a small "BPM": "121.4 BPM" at 16 DIP doesn't fit the tile
+    let (tempo, unit, tempo_col) = if t.bpm.is_empty() { ("—", "", DIM) } else { (t.bpm.as_str(), "BPM", if t.problem { WARN } else { FG }) };
+    b.tile_unit(Rect::new(w - PAD - TEMPO_W, y, TEMPO_W, HERO_H), "Tempo", tempo, unit, tempo_col, None, Hit::TempoTile);
     y += HERO_H + GAP;
 
     // ---- the Tunes header: Apply now… acts on them, so it sits here
@@ -1297,16 +1293,14 @@ fn draw_sheet(b: &mut B, m: &Model, v: &View, sheet: &Sheet, w: f32, h: f32) {
             }
             y += table_h + 8.0;
 
-            if !m.controls_only {
-                let r = Rect::new(0.0, y, cw, OPT_H);
-                rows.bx(r, 9.0, if rows.is_pressed(&Hit::TempoCues) { PRESSED } else { PANEL }, Some(LINE));
-                rows.text(Rect::new(12.0, y + 5.0, cw - 60.0, 20.0), "Tempo cues", 15.0, 400, FG, Align::Left);
-                rows.text(Rect::new(12.0, y + 25.0, cw - 60.0, 17.0), "CC 21, CC 22, MIDI clock", 13.0, 400, DIM, Align::Left);
-                rows.text(Rect::new(cw - 30.0, y, 16.0, OPT_H), "›", 15.0, 400, DIM, Align::Center);
-                rows.hit(r, Hit::TempoCues);
-                y += OPT_H + 10.0;
-            }
-            let storage = if m.controls_only { "settings saved on this computer" } else { "settings follow the show file" };
+            let r = Rect::new(0.0, y, cw, OPT_H);
+            rows.bx(r, 9.0, if rows.is_pressed(&Hit::TempoCues) { PRESSED } else { PANEL }, Some(LINE));
+            rows.text(Rect::new(12.0, y + 5.0, cw - 60.0, 20.0), "Tempo cues", 15.0, 400, FG, Align::Left);
+            rows.text(Rect::new(12.0, y + 25.0, cw - 60.0, 17.0), "CC 21, CC 22, MIDI clock", 13.0, 400, DIM, Align::Left);
+            rows.text(Rect::new(cw - 30.0, y, 16.0, OPT_H), "›", 15.0, 400, DIM, Align::Center);
+            rows.hit(r, Hit::TempoCues);
+            y += OPT_H + 10.0;
+            let storage = if m.studio14 { "settings follow the session" } else { "settings follow the show file" };
             rows.text(Rect::new(0.0, y, cw, 20.0), &format!("TuneSync {} · {storage}", m.version), 12.5, 400, DIM, Align::Center);
             y += 20.0 + 8.0;
         }
@@ -1339,6 +1333,10 @@ fn draw_sheet(b: &mut B, m: &Model, v: &View, sheet: &Sheet, w: f32, h: f32) {
             }
             y += box_h + 10.0;
             let ch = if s.channel == 0 { "any channel".to_string() } else { format!("channel {}", s.channel) };
+            if m.studio14 {
+                rows.text(Rect::new(0.0, y, cw, 22.0), "Turn off Sync in Studio to follow MIDI tempo.", 13.0, 400, DIM, Align::Center);
+                y += 28.0;
+            }
             rows.label(Rect::new(0.0, y, cw, 26.0), &format!("Set it from the tracks · {ch}"));
             y += 26.0;
             // the three ways a track sets it; a CC that is the Scale CC sets none

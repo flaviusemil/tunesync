@@ -24,7 +24,7 @@ pub const SETTLE: Duration = Duration::from_millis(400);
 
 pub struct Lv1Mixer {
     pub lv1: Arc<Lv1>,
-    pub controls_only: bool,
+    pub studio14: bool,
     /// The tile picture's path ([`crate::picture`]), "" for LV1's own.
     pub picture: String,
 }
@@ -91,21 +91,19 @@ impl Mixer for Lv1Mixer {
         touch_set_release(&self.lv1, tt, ti, slot, SLOT_INFO, cid, value)
     }
 
+    fn log_discovery(&self) -> bool {
+        self.studio14
+    }
+
     fn supports_tempo(&self) -> bool {
-        !self.controls_only
+        self.lv1.controls_ready()
     }
 
     fn tempo(&mut self) -> Option<f64> {
-        if self.controls_only {
-            return None;
-        }
         self.lv1.get_param_double(param::MIXER_SETTING_TEMPO).ok().flatten()
     }
 
     fn set_tempo(&mut self, bpm: f64) -> bool {
-        if self.controls_only {
-            return false;
-        }
         if !matches!(self.lv1.set_param_double(param::MIXER_SETTING_TEMPO, bpm), Ok(0)) {
             return false;
         }
@@ -122,9 +120,6 @@ impl Mixer for Lv1Mixer {
     }
 
     fn show_connected(&mut self, connected: bool) -> bool {
-        if self.controls_only {
-            return true; // Studio has no controller status output.
-        }
         // Mackie's words and colours: green "ON", red "N/A".
         let (text, color) = if connected { ("ON", 0x00FF00) } else { ("N/A", 0xFF0000) };
         matches!(self.lv1.set_surface_status(crate::SURFACE_TYPE, text, color, &self.picture), Ok(0))

@@ -696,9 +696,34 @@ advertise surface interface 6. Studio uses a 460-byte control, with the type at
 adapter only runs in SoundGrid Studio.exe and waits for a 460-byte control
 broadcast. The worker scans once on readiness and refreshes on window open.
 The usual identity, parameter layout, Lock, read-back and first-fault checks
-still apply. Studio skips the mixer parameters for tempo, controller status
-and show data. Settings stay local. The Wine Studio fixture interprets the
+still apply. In 0.2.1 Studio skips tempo, controller status and show storage.
+The Wine Studio fixture interprets the
 byte offsets independently and tests delayed startup and repeated broadcasts.
+
+**Windows mixer messages in 0.2.2.** Interface version 6 covers two formats.
+For each controller, a passive display update must carry a control (kind 0)
+with a 32-byte address at +0x18 in a 460-byte Studio frame, or +0x24 in a
+472-byte LV1 / SuperRack frame. The first valid frame confirms the expected
+host layout. Ignore incomplete frames. A conflicting layout keeps the
+controller passive until restart. Session and start replies use their own
+notifications because a host may wait for them before displaying controls.
+
+Studio MyMon and MixerCoreSG 14.9.0.566 place the parameter ID at +0x1C
+and payload at +0x29, versus +0x28 and +0x35 on LV1. The first word of
+the parameter can be zero. Do not treat it as the header length. Studio
+uses tempo 4019 (double), status 7031 (pinned strings and a Windows
+colour), and session data 7040 (entries at +0x2E, 480-byte rows). Read
+Studio sync 4027 at +0x20 before writing BPM. A missing, invalid or active
+sync state blocks the write. Never set sync from TuneSync.
+
+When Studio sends 7040 with flag 4, copy the session row before returning,
+then answer off the callback thread with 4034 at +0x14 in a 0x445-byte
+command, with the original controller at +0x43D. Never send LV1's 4059
+to Studio. A malformed table gets an acknowledgement without applying
+settings or writing a replacement. Empty sessions can inherit current
+settings once discovery is ready. Test both profiles and conflicts with
+tools/wine/run-sim.sh, adding --mismatch or --studio --mismatch for
+the two negative cases. Test a real session save and reload separately.
 
 **The entry's slot.** `<AssignIndex>` is the surface's slot in System Inventory → CONTROLS,
 0-based: MyRemote in slot 1 has 0, and adding TuneSync to slot 2 in LV1's GUI wrote 1 (LV1

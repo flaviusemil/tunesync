@@ -102,6 +102,9 @@ impl Wake {
 
 pub struct Runtime {
     show: Option<ShowStore>,
+    // Some while the mixer loads. Coalesce early edits and seed empty
+    // sessions only once the first real display broadcast has arrived.
+    early_store: Mutex<Option<bool>>,
     log: Arc<LogRing>,
     file: Arc<FileLog>,
     engine: Arc<Engine>,
@@ -159,6 +162,7 @@ impl Runtime {
 
         let rt = Arc::new(Runtime {
             show: cfg.show,
+            early_store: Mutex::new((!mixer.ready_for_discovery()).then_some(false)),
             log,
             file,
             engine,
@@ -180,13 +184,23 @@ impl Runtime {
     fn work(&self, mut mixer: Box<dyn Mixer + Send>, health: Option<Box<dyn Fn() -> Option<String> + Send + Sync>>) {
         let mut said = false;
         let (mut light, mut refused) = (StatusLight::default(), false);
-        // Studio creates the surface while the network is still starting.
-        // Wait for its first display broadcast. The callback never scans or
-        // takes an engine lock. Other hosts scan on the first tick as before.
+        // The Windows surface validates the first control broadcast without
+        // calling into the mixer on the callback thread.
         let mut initial_scan = true;
+        let mut first_tempo = true;
+        if !mixer.ready_for_discovery() {
+            self.log.add(Level::Info, "Waiting for the Waves mixer to load.");
+        }
         while self.run.load(Ordering::SeqCst) {
             if initial_scan && mixer.ready_for_discovery() {
                 initial_scan = false;
+                if mixer.log_discovery() {
+                    self.log.add(Level::Info, "Studio mixer ready (460-byte controls, 41-byte parameter header).");
+                }
+                let pending = self.early_store.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if pending == Some(true) {
+                    self.to_show(&self.settings());
+                }
                 self.engine.request_scan();
             }
             let t0 = now_ms();
@@ -202,7 +216,13 @@ impl Runtime {
                     self.log.add(Level::Warn, why);
                 }
             }
-            if !said && !mixer.supports_tempo() && self.engine.status().scans != before {
+            if !said && first_tempo && mixer.log_discovery() {
+                if let Some(bpm) = self.engine.status().tempo {
+                    first_tempo = false;
+                    self.log.add(Level::Info, format!("Studio tempo read: {bpm} BPM."));
+                }
+            }
+            if !said && mixer.log_discovery() && self.engine.status().scans != before {
                 let tunes = self.engine.tunes();
                 let ready = tunes.iter().filter(|t| t.layout_ok).count();
                 let found = tunes.len();
@@ -214,7 +234,8 @@ impl Runtime {
                 };
                 self.log.add(Level::Info, message);
             }
-            if let Some(on) = light.due(now_ms(), || self.connected()) {
+            let due = if initial_scan { None } else { light.due(now_ms(), || self.connected()) };
+            if let Some(on) = due {
                 if !mixer.show_connected(on) && !refused && !said {
                     refused = true;
                     self.log.add(Level::Info, "The host did not accept TuneSync's status. The controller may show N/A.");
@@ -259,9 +280,24 @@ impl Runtime {
 
     fn save(&self, s: &Settings) {
         let path = self.dir.join("settings.ini");
-        let tmp = self.dir.join("settings.ini.tmp");
-        // Written beside and moved over, so a crash never leaves half a file.
-        let r = std::fs::write(&tmp, to_ini(s)).and_then(|_| std::fs::rename(&tmp, &path));
+        // The four Waves apps can share this directory. Give each save
+        // its own staging file so a later save cannot rename another's data.
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let tmp = self.dir.join(format!("settings.ini.{}.{seq}.tmp", std::process::id()));
+        let r = std::fs::write(&tmp, to_ini(s)).and_then(|_| {
+            // A concurrent Windows reader can briefly block replacement.
+            // Keep the old file intact and bound the wait to 35 ms.
+            #[cfg(windows)]
+            for ms in [5, 10, 20] {
+                match std::fs::rename(&tmp, &path) {
+                    Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) =>
+                        std::thread::sleep(std::time::Duration::from_millis(ms)),
+                    result => return result,
+                }
+            }
+            std::fs::rename(&tmp, &path)
+        });
         if let Err(e) = r {
             let _ = std::fs::remove_file(&tmp);
             self.log.add(Level::Warn, format!("could not save settings.ini ({e}): the change holds until you close the app"));
@@ -295,6 +331,10 @@ impl Runtime {
     }
 
     fn to_show(&self, s: &Settings) {
+        if let Some(pending) = self.early_store.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            *pending = true;
+            return;
+        }
         if let Some(Err(e)) = self.show.as_ref().map(|f| f(&to_ini(s))) {
             self.log.add(Level::Warn, format!("the settings could not go into the show ({e}): they hold in settings.ini"));
         }
@@ -307,6 +347,9 @@ impl Runtime {
     pub fn show_loaded(&self, ini: Option<&str>) {
         match ini {
             Some(ini) => {
+                if let Some(pending) = self.early_store.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    *pending = false;
+                }
                 let mut warnings = Vec::new();
                 let shown = from_ini(ini, &mut warnings);
                 for w in warnings {

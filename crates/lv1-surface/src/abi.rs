@@ -409,7 +409,7 @@ pub struct FixedStr<const B: usize> {
 }
 
 impl<const B: usize> FixedStr<B> {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         FixedStr { begin: std::ptr::null_mut(), cap: B - 1, end: std::ptr::null_mut(), buf: [0; B] }
     }
 
@@ -553,6 +553,14 @@ impl ShowData {
             entries: MemObj { ptr: &mut *entry as *mut SurfaceData as *mut u8, size: rows, cap: rows },
         });
         ShowData { param: p, _entry: entry, _data: data }
+    }
+
+    // Borrow the same boxed row and blob for the duration of a Studio call.
+    pub(crate) fn studio_session(&mut self) -> crate::studio14::Session {
+        crate::studio14::Session {
+            head: crate::studio14::Header::new(param::SURFACES_DATA),
+            valid: 1, merge: 1, entries: self.param.entries,
+        }
     }
 
     pub fn param_ptr(&mut self) -> *mut c_void {

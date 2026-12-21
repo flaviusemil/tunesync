@@ -56,6 +56,21 @@ pub extern "C" fn fakecore_param_calls() -> u64 {
     PARAM_CALLS.load(Ordering::SeqCst)
 }
 
+static TEMPO_BITS: AtomicU64 = AtomicU64::new(120.0f64.to_bits());
+static SYNC: AtomicU64 = AtomicU64::new(0);
+static SYNC_READS: AtomicU64 = AtomicU64::new(0);
+
+#[no_mangle]
+pub extern "C" fn fakecore_sync(mode: u64) -> u64 {
+    SYNC.store(mode, Ordering::SeqCst);
+    SYNC_READS.load(Ordering::SeqCst)
+}
+
+#[no_mangle]
+pub extern "C" fn fakecore_bpm() -> f64 {
+    f64::from_bits(TEMPO_BITS.load(Ordering::SeqCst))
+}
+
 static TEMPO_READS: AtomicU64 = AtomicU64::new(0);
 static TEMPO_WRITES: AtomicU64 = AtomicU64::new(0);
 
@@ -79,6 +94,9 @@ pub extern "C" fn fakecore_reset() {
     COMMANDS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     ROWS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     PARAM_CALLS.store(0, Ordering::SeqCst);
+    TEMPO_BITS.store(120.0f64.to_bits(), Ordering::SeqCst);
+    SYNC.store(0, Ordering::SeqCst);
+    SYNC_READS.store(0, Ordering::SeqCst);
     TEMPO_READS.store(0, Ordering::SeqCst);
     TEMPO_WRITES.store(0, Ordering::SeqCst);
     ROW_SETS.store(0, Ordering::SeqCst);
@@ -236,6 +254,31 @@ pub extern "C" fn SetMixerAssignmentsWrapper(_: *mut c_void, _: *mut c_void) -> 
 pub extern "C" fn GetMixerAssignmentsWrapper(_: *mut c_void, _: *mut c_void) -> i32 {
     0
 }
+// Independently parse Studio 14.9 offsets, including the addresses of
+// the three self-referential strings. Never treat a legacy frame as LV1.
+unsafe fn field<T: Copy>(p: *const c_void, offset: usize) -> T {
+    p.cast::<u8>().add(offset).cast::<T>().read_unaligned()
+}
+
+unsafe fn param_id(p: *const c_void) -> u32 {
+    if p.is_null() || field::<u32>(p, 4) != 2 { return 0; }
+    if studio_host() {
+        if field::<u32>(p, 0x20) != u32::MAX || field::<u8>(p, 0x28) != 1 { return 0; }
+        field(p, 0x1c)
+    } else {
+        (*(p as *const ParamHeader)).type_
+    }
+}
+
+unsafe fn studio_string(p: *const c_void, off: usize, len: usize) -> Option<String> {
+    let buf = p.cast::<u8>().add(off + 0x18);
+    if field::<*const u8>(p, off) != buf || field::<usize>(p, off + 8) != len - 1 { return None; }
+    let bytes = std::slice::from_raw_parts(buf, len);
+    let n = bytes.iter().position(|&b| b == 0)?;
+    if field::<*const u8>(p, off + 16) != buf.add(n) { return None; }
+    Some(String::from_utf8_lossy(&bytes[..n]).into_owned())
+}
+
 /// Takes a SurfaceStatus the way LV1 does: the strings through their pointers, and -1
 /// for an empty surface type. SurfacesData (7040) with merge 1: its rows are added or
 /// replaced by (driver id, mapper id), as `WCMixerCore::SetParamSurfaceData` does. Every
@@ -243,17 +286,25 @@ pub extern "C" fn GetMixerAssignmentsWrapper(_: *mut c_void, _: *mut c_void) -> 
 #[no_mangle]
 pub unsafe extern "C" fn SetMixerParamWrapper(_: *mut c_void, p: *mut c_void) -> i32 {
     PARAM_CALLS.fetch_add(1, Ordering::SeqCst);
-    let Some(head) = (p as *const ParamHeader).as_ref() else { return -1 };
-    if { head.type_ } == param::MIXER_SETTING_TEMPO {
+    let id = param_id(p);
+    if id == param::MIXER_SETTING_TEMPO {
         TEMPO_WRITES.fetch_add(1, Ordering::SeqCst);
+        let bpm = field::<f64>(p, if studio_host() { 0x29 } else { 0x35 });
+        if !bpm.is_finite() || !(1.0..=999.0).contains(&bpm) { return -1; }
+        TEMPO_BITS.store(bpm.to_bits(), Ordering::SeqCst);
         return 0;
     }
-    if { head.type_ } == param::SURFACES_DATA {
-        let d = &*(p as *const MixerParamSurfacesData);
-        if { d.merge } != 1 {
-            return -1;
-        }
-        let (e, row) = (d.entries, std::mem::size_of::<SurfaceData>());
+    if id == param::SURFACES_DATA {
+        let e = if studio_host() {
+            if field::<u8>(p, 0x29) != 1 || field::<u32>(p, 0x2a) != 1 { return -1; }
+            field::<lv1_surface::abi::MemObj>(p, 0x2e)
+        } else {
+            let d = &*(p as *const MixerParamSurfacesData);
+            if { d.merge } != 1 { return -1; }
+            d.entries
+        };
+        let row = std::mem::size_of::<SurfaceData>();
+        if e.size != 0x1e0 || e.cap < e.size || e.ptr.is_null() { return -1; }
         let mut rows = ROWS.lock().unwrap_or_else(|e| e.into_inner());
         for i in 0..e.size as usize / row {
             let r = &*(e.ptr.add(i * row) as *const SurfaceData);
@@ -263,7 +314,13 @@ pub unsafe extern "C" fn SetMixerParamWrapper(_: *mut c_void, p: *mut c_void) ->
         ROW_SETS.fetch_add(1, Ordering::SeqCst);
         return 0;
     }
-    if { head.type_ } != param::SURFACE_STATUS {
+    if id != param::SURFACE_STATUS { return -1; }
+    if studio_host() {
+        let Some(name) = studio_string(p, 0x29, 0x400) else { return -1 };
+        let Some(text) = studio_string(p, 0x449, 0x10) else { return -1 };
+        let Some(pic) = studio_string(p, 0x471, 0x400) else { return -1 };
+        if field::<u32>(p, 0x441) != u32::MAX { return -1; }
+        *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = (name, text, field(p, 0x445), pic);
         return 0;
     }
     let s = &*(p as *const MixerParamSurfaceStatus);
@@ -293,16 +350,35 @@ pub unsafe extern "C" fn fakecore_status(ty: *mut u8, status: *mut u8, picture: 
 #[no_mangle]
 pub unsafe extern "C" fn GetMixerParamWrapper(_: *mut c_void, p: *mut c_void) -> i32 {
     PARAM_CALLS.fetch_add(1, Ordering::SeqCst);
-    let Some(head) = (p as *const ParamHeader).as_ref() else { return -1 };
-    if { head.type_ } == param::MIXER_SETTING_TEMPO {
-        TEMPO_READS.fetch_add(1, Ordering::SeqCst);
+    match param_id(p) {
+        param::MIXER_SETTING_TEMPO => {
+            TEMPO_READS.fetch_add(1, Ordering::SeqCst);
+            let off = if studio_host() { 0x29 } else { 0x35 };
+            p.cast::<u8>().add(off).cast::<f64>().write_unaligned(fakecore_bpm());
+            0
+        }
+        4027 if studio_host() => {
+            SYNC_READS.fetch_add(1, Ordering::SeqCst);
+            let sync = SYNC.load(Ordering::SeqCst);
+            if sync == 2 { return -1; } // host refused the query
+            if sync < 2 { p.cast::<u8>().add(0x20).cast::<u32>().write_unaligned(sync as u32); }
+            0 // 3 means no usable answer
+        }
+        _ => -1,
     }
-    0
 }
 /// Takes a command as MixerCoreSG 17.3 reads a surface's reply: the command at +0x20 and
 /// the surface's controller at +0x449. Shorter than its 0x451 bytes: refused.
 #[no_mangle]
 pub unsafe extern "C" fn SendMixerCommandWrapper(_: *mut c_void, c: *mut c_void) -> i32 {
+    if studio_host() {
+        if c.is_null() || field::<u32>(c, 0) != 0x445 || field::<u64>(c, 4) != 3 ||
+            field::<u32>(c, 0x14) != 4034 || field::<u32>(c, 0x28) != 1 ||
+            field::<u16>(c, 0x2c) != 0x100 || field::<u32>(c, 0x2e) != u32::MAX ||
+            field::<u16>(c, 0x32) != 0x100 || field::<u32>(c, 0x34) != u32::MAX { return -1; }
+        COMMANDS.lock().unwrap_or_else(|e| e.into_inner()).push((4034, field(c, 0x43d)));
+        return 0;
+    }
     let Some(cmd) = (c as *const MixerCommand).as_ref() else { return -1 };
     if { cmd.size } < 0x451 {
         return -1;

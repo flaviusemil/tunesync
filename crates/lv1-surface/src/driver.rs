@@ -79,16 +79,17 @@ pub trait SurfaceDriver: Send + Sync + Sized + 'static {
 /// Controller from create_controller_for_type, display data supplied by the
 /// mixer. Studio readiness belongs to the individual controller instance.
 pub unsafe fn display_update<D: SurfaceDriver>(ctrl: *mut c_void, control: *const c_void) {
-    if !D::studio14_controls() || control.is_null() {
+    if (!cfg!(windows) && !D::studio14_controls()) || control.is_null() {
         return;
     }
     let Some(lv1) = (ctrl as *const Controller<D>).as_ref().and_then(|c| c.lv1.as_deref()) else { return };
-    if lv1.controls_ready() {
+    if !lv1.waiting_for_layout() {
         return;
     }
-    let mut bytes = [0; 4];
+    // Read only the common prefix and the two candidate ControlId sizes.
+    let mut bytes = [0; 40];
     if safe_copy(bytes.as_mut_ptr(), control.cast(), bytes.len()) {
-        lv1.observe_display_size(u32::from_le_bytes(bytes));
+        lv1.observe_display(&bytes);
     }
 }
 
@@ -221,7 +222,7 @@ unsafe fn text_at(begin: *const u8) -> Option<String> {
 /// # Safety
 /// `param` from LV1 (or null).
 pub unsafe fn find_show_data(param: *const c_void, driver_id: &str, mapper_id: &str) -> Option<Vec<u8>> {
-    use crate::abi::{MixerParamSurfacesData, SurfaceData};
+    use crate::abi::MixerParamSurfacesData;
     let mut p = std::mem::MaybeUninit::<MixerParamSurfacesData>::uninit();
     if !safe_copy(p.as_mut_ptr() as *mut u8, param as *const u8, std::mem::size_of::<MixerParamSurfacesData>()) {
         return None;
@@ -230,7 +231,14 @@ pub unsafe fn find_show_data(param: *const c_void, driver_id: &str, mapper_id: &
     if { p.head.type_ } != param::SURFACES_DATA || { p.merge } != 0 {
         return None;
     }
-    let (rows, row) = (p.entries, std::mem::size_of::<SurfaceData>());
+    read_rows(p.entries, driver_id, mapper_id).flatten()
+}
+
+// Outer None means malformed or unreadable data. Only a genuine empty
+// session may receive our local defaults. Never retain host pointers.
+unsafe fn read_rows(rows: crate::abi::MemObj, driver_id: &str, mapper_id: &str) -> Option<Option<Vec<u8>>> {
+    use crate::abi::SurfaceData;
+    let row = std::mem::size_of::<SurfaceData>();
     let size = rows.size as usize;
     if !size.is_multiple_of(row) || size / row >= MAX_ROWS {
         return None;
@@ -241,7 +249,7 @@ pub unsafe fn find_show_data(param: *const c_void, driver_id: &str, mapper_id: &
             return None;
         }
         let r = r.assume_init();
-        if text_at(r.driver_id.begin).as_deref() != Some(driver_id) || text_at(r.mapper_id.begin).as_deref() != Some(mapper_id) {
+        if text_at(r.driver_id.begin)? != driver_id || text_at(r.mapper_id.begin)? != mapper_id {
             continue;
         }
         let d = r.data;
@@ -250,9 +258,33 @@ pub unsafe fn find_show_data(param: *const c_void, driver_id: &str, mapper_id: &
             return None;
         }
         let mut v = vec![0u8; n];
-        return (n == 0 || safe_copy(v.as_mut_ptr(), d.ptr, n)).then_some(v);
+        return (n == 0 || safe_copy(v.as_mut_ptr(), d.ptr, n)).then_some(Some(v));
     }
-    None
+    Some(None)
+}
+
+// Studio 14.9 MyMon checks bit 2 and ID 7040 at +0x1C. A session
+// acknowledgement is required even if we cannot consume a particular row.
+unsafe fn studio_load(param: *const c_void, key: Option<ShowDataKey>) -> Option<Option<Vec<u8>>> {
+    let k = key?;
+    let mut p = std::mem::MaybeUninit::<crate::studio14::Session>::uninit();
+    if !safe_copy(p.as_mut_ptr().cast(), param.cast(), std::mem::size_of_val(&p)) {
+        return None;
+    }
+    let p = p.assume_init();
+    if p.head.id != param::SURFACES_DATA || p.head.flags & PARAM_ON_SESSION_LOAD == 0 ||
+        p.merge != 0 || p.valid > 1 || p.entries.size > p.entries.cap ||
+        (p.valid == 0 && p.entries.size != 0) {
+        return None;
+    }
+    let row = read_rows(p.entries, k.driver_id, k.mapper_id)?;
+    if let Some(bytes) = &row {
+        let ini = std::str::from_utf8(bytes).ok()?;
+        if ini.lines().next() != Some("[tune-remote]") || ini.contains('\0') {
+            return None;
+        }
+    }
+    Some(row)
 }
 
 /// Sends `command` for the controller `ctrl` from a thread of its own (a driver never
@@ -280,6 +312,17 @@ unsafe fn answer<D: SurfaceDriver>(ctrl: *mut c_void, command: u32, what: Answer
 /// `ctrl` from create_controller_for_type; `param` from LV1 (only read through safe_copy).
 pub unsafe fn mixer_param_was_changed<D: SurfaceDriver>(ctrl: *mut c_void, param: *const c_void) -> i32 {
     guard(0, || {
+        if D::studio14_controls() {
+            let mut head = [0u8; 0x20];
+            if safe_copy(head.as_mut_ptr(), param.cast(), head.len()) &&
+                u32_at(&head, 4) == Some(2) &&
+                u32_at(&head, 8).is_some_and(|f| f & PARAM_ON_SESSION_LOAD != 0) &&
+                u32_at(&head, 0x1c) == Some(param::SURFACES_DATA) {
+                let show = studio_load(param, D::show_data_key());
+                answer::<D>(ctrl, command::SURFACE_DATA_PROCESSED, Answer::ShowLoaded, show);
+            }
+            return 0;
+        }
         let mut head = [0u8; 0x2C];
         if safe_copy(head.as_mut_ptr(), param as *const u8, head.len()) {
             if let Some(cmd) = reply_to_param(&head) {
@@ -295,6 +338,10 @@ pub unsafe fn mixer_param_was_changed<D: SurfaceDriver>(ctrl: *mut c_void, param
 /// `ctrl` from create_controller_for_type; `msg` from LV1 (only read through safe_copy).
 pub unsafe fn mixer_message_sent<D: SurfaceDriver>(ctrl: *mut c_void, msg: *const c_void) -> i32 {
     guard(0, || {
+        // Studio has no confirmed analogue of LV1 message 36 / command 4059.
+        if D::studio14_controls() {
+            return 0;
+        }
         let mut head = [0u8; 0x24];
         if safe_copy(head.as_mut_ptr(), msg as *const u8, head.len()) {
             if let Some(cmd) = reply_to_message(&head) {
