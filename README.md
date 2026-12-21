@@ -21,8 +21,10 @@
 TuneSync runs in **eMotion LV1**, **SuperRack SoundGrid**, **SuperRack Performer**
 and **SoundGrid Studio** on Windows. [See tested versions and limitations](#status).
 
-> **SoundGrid Studio on Windows** requires TuneSync 0.2.1 or later. Leave Studio
-> unchecked if you are installing 0.2.0.
+[Download for Windows · 0.2.1](https://github.com/flaviusemil/tunesync/releases/download/v0.2.1/TuneSync-0.2.1-setup.exe) · [Download for macOS · 0.2.0](https://github.com/flaviusemil/tunesync/releases/download/v0.2.0/TuneSync-0.2.0-macos.zip)
+
+> **SoundGrid Studio on Windows** requires TuneSync 0.2.1 or later. This update
+> fixes the startup error and automatically finds Tune RT after the mixer loads.
 
 Put a MIDI cue at the start of each song. When the tracks start, your vocal channels
 follow the key and scale you chose. Leave a singer on a different key by setting
@@ -87,7 +89,7 @@ Close the Waves apps you want to update before running the installer.
 
 ### Windows
 
-1. Run `TuneSync-<version>-setup.exe` as administrator.
+1. Run `TuneSync-0.2.1-setup.exe` as administrator. The installer is unsigned.
 2. Select your Waves apps. Setup checks both Program Files folders and selects every detected
    host by default. Clear a checkbox to leave that app unchanged.
 3. In LV1 you can let setup assign the first available control surface slot.
@@ -99,12 +101,12 @@ Settings and the log live in `%ProgramData%\TuneSync`. Remove TuneSync from Wind
 
 ### macOS
 
-Unzip `TuneSync-<version>-macos.zip` and open Terminal in that folder.
+Unzip `TuneSync-0.2.0-macos.zip` and open Terminal in that folder.
 
 ```sh
 ./install.sh --list                            # preview detected apps
 sudo ./install.sh                              # install in all of them
-sudo ./install.sh --host "SoundGrid Studio"    # or choose one folder by name
+sudo ./install.sh --host "SuperRack SoundGrid"    # or choose one folder by name
 sudo ./install.sh --remove                     # uninstall, keeping settings and logs
 ```
 
@@ -244,14 +246,14 @@ The design and its decisions are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
 
-**Windows 11 workstation tests**
+**TuneSync 0.2.1 on Windows 11**
 
-| Waves app | Tested version | TuneSync build tested |
+| Waves app | Tested version | Local RTP-MIDI and manual controls |
 |---|---|---|
-| eMotion LV1 | 17.3.135.220 | 0.2.0 |
-| SuperRack SoundGrid | 15.15.12.13 | 0.2.0 |
-| SuperRack Performer | 15.15.12.13 | 0.2.0 |
-| SoundGrid Studio | 14.9.0.566 | 0.2.1 development build |
+| eMotion LV1 | 17.3.135.220 | Passed on six channels together |
+| SuperRack SoundGrid | 15.15.12.13 | Passed |
+| SuperRack Performer | 15.15.12.13 | Passed |
+| SoundGrid Studio | 14.9.0.566 | Passed, including automatic detection |
 
 **SoundGrid Studio 14.9 on Windows.** TuneSync 0.2.1 waits for Studio to load its
 mixer before looking for inserts. We verified automatic discovery, manual key
@@ -260,7 +262,8 @@ and scale changes, incoming RTP-MIDI notes and bypass with Waves Tune Real-Time
 and the controller status indicator are unavailable in Studio. If the slot
 shows N/A, open the settings window to see the connection and insert list.
 
-**macOS** — The 0.2.0 bundle includes Intel and Apple silicon builds. The installer
+**macOS** — The Windows Studio fix is unavailable on macOS. The 0.2.0
+bundle includes Intel and Apple silicon builds. The installer
 passed tests with temporary app folders. Testing in Waves apps on a Mac is still pending
 for this version.
 
