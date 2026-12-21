@@ -21,10 +21,11 @@
 TuneSync runs in **eMotion LV1**, **SuperRack SoundGrid**, **SuperRack Performer**
 and **SoundGrid Studio** on Windows. [See tested versions and limitations](#status).
 
-[Download for Windows · 0.2.1](https://github.com/flaviusemil/tunesync/releases/download/v0.2.1/TuneSync-0.2.1-setup.exe) · [Download for macOS · 0.2.0](https://github.com/flaviusemil/tunesync/releases/download/v0.2.0/TuneSync-0.2.0-macos.zip)
+[Download for Windows · 0.2.2](https://github.com/flaviusemil/tunesync/releases/download/v0.2.2/TuneSync-0.2.2-setup.exe) · [Download for macOS · 0.2.0](https://github.com/flaviusemil/tunesync/releases/download/v0.2.0/TuneSync-0.2.0-macos.zip)
 
-> **SoundGrid Studio on Windows** requires TuneSync 0.2.1 or later. This update
-> fixes the startup error and automatically finds Tune RT after the mixer loads.
+> **New in 0.2.2 for Windows** — SoundGrid Studio 14.9 can now follow MIDI
+> tempo and recall TuneSync settings with each session. The controller tile
+> shows when a MIDI input is connected.
 
 Put a MIDI cue at the start of each song. When the tracks start, your vocal channels
 follow the key and scale you chose. Leave a singer on a different key by setting
@@ -59,7 +60,8 @@ their Tune instance to *Lock*.
 - **Background MIDI processing.** TuneSync handles network and MIDI traffic on a worker thread.
   Measured on a show system during cues: LV1's UI thread stayed at a median of 1.7 ms.
 - **Touch-first settings.** Large controls put MIDI, tempo and network settings on one page.
-- **Settings follow the show.** In LV1, save the show to recall its TuneSync settings next time.
+- **Settings follow the show.** Save your LV1 show or SoundGrid Studio session on Windows
+  to recall its TuneSync settings the next time you open it.
 
 ## How it works
 
@@ -89,7 +91,7 @@ Close the Waves apps you want to update before running the installer.
 
 ### Windows
 
-1. Run `TuneSync-0.2.1-setup.exe` as administrator. The installer is unsigned.
+1. Run `TuneSync-0.2.2-setup.exe` as administrator. The installer is unsigned.
 2. Select your Waves apps. Setup checks both Program Files folders and selects every detected
    host by default. Clear a checkbox to leave that app unchanged.
 3. In LV1 you can let setup assign the first available control surface slot.
@@ -122,7 +124,7 @@ Application Support folder.
 |---|---|
 | eMotion LV1 | Setup → Control Surfaces, if the installer hasn't already added it |
 | SuperRack SoundGrid | [Setup → Inventory → Controllers](https://www.waves.com/1lib/pdf/live/superrack-v5.pdf#page=58). Select TuneSync in an empty slot and open its settings with the gear. |
-| SoundGrid Studio | In 0.2.1 on Windows, open Setup and select TuneSync in an empty Controls slot. Open its settings with the gear. |
+| SoundGrid Studio | On Windows, open Setup and select TuneSync in an empty Controls slot. Open its settings with the gear. |
 | SuperRack Performer | Choose TuneSync in an empty controller slot. |
 
 Setup recognizes the Waves mixer core and control surface driver on disk. TuneSync checks
@@ -138,8 +140,8 @@ Send these on the configured MIDI channel (16 by default) at the top of each son
 |---|---|
 | Note On, any octave, velocity above 0 | Key = the note's pitch class |
 | CC 20, value 0–10 | Scale (table below); other values are ignored and logged |
-| CC 21, value 40–127 | LV1's tempo = the value in BPM, for example 56 = 56 BPM |
-| CC 22, value 0–127 | LV1's tempo = 100 + the value, for faster songs: 28 = 128 BPM |
+| CC 21, value 40–127 | Set the host tempo in BPM. A value of 120 sets 120 BPM. |
+| CC 22, value 0–127 | Add 100 to the value for the host tempo. A value of 28 sets 128 BPM. |
 | CC 23, value 64–127 / 0–63 | Bypass every Tune RT / put them back in (keys and scales are kept) |
 | CC 24 / CC 25, value 1–127 | Bypass / put back in the Tune RT on that channel only: CC 24 = 43 bypasses Ch 43's |
 
@@ -176,6 +178,10 @@ not reach the tempo. When a main and a backup rig both send clock, the first one
 tempo set by CC holds until the clock's tempo changes or the clock starts again. Apps that
 send no clock (Loop Community's Prime, for example) set the tempo with CC 21 or CC 22 in each
 song's start cue, next to the key note and the scale CC.
+
+**SoundGrid Studio on Windows.** To let MIDI clock or a CC set the tempo, turn
+off DAW tempo sync in Studio. TuneSync leaves the tempo alone while Studio
+follows a DAW or when it cannot confirm that sync is off.
 
 ### Connecting a Mac over the network
 
@@ -246,28 +252,24 @@ The design and its decisions are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
 
-**Windows 0.2.2 candidate.** SoundGrid Studio 14.9 gains the tempo tile,
-controller status and per-session TuneSync settings. To let CC 21, CC 22
-or MIDI clock set the tempo, turn off DAW tempo sync in Studio. TuneSync
-leaves the tempo alone if it cannot confirm that sync is off. Save a test
-session and reopen it to check recall before using it in a show.
-The public downloads above still point to the last released builds.
+**TuneSync 0.2.2 on Windows 11**
 
-**TuneSync 0.2.1 on Windows 11**
-
-| Waves app | Tested version | Local RTP-MIDI and manual controls |
+| Waves app | Tested version | What we verified |
 |---|---|---|
-| eMotion LV1 | 17.3.135.220 | Passed on six channels together |
-| SuperRack SoundGrid | 15.15.12.13 | Passed |
-| SuperRack Performer | 15.15.12.13 | Passed |
-| SoundGrid Studio | 14.9.0.566 | Passed, including automatic detection |
+| eMotion LV1 | 17.3.135.220 | Key and bypass on six inserts together, plus tempo |
+| SuperRack SoundGrid | 15.15.12.13 | Key, bypass and tempo |
+| SuperRack Performer | 15.15.12.13 | Key, bypass and tempo |
+| SoundGrid Studio | 14.9.0.566 | Automatic discovery, tempo, controller status and session recall |
 
-**SoundGrid Studio 14.9 on Windows.** TuneSync 0.2.1 waits for Studio to load its
-mixer before looking for inserts. We verified automatic discovery, manual key
-and scale changes, incoming RTP-MIDI notes and bypass with Waves Tune Real-Time
-16.7.33.189. In 0.2.1, Studio keeps settings on the computer. Tempo, show recall
-and controller status are unavailable in that version. If the slot
-shows N/A, open the settings window to see the connection and insert list.
+We tested with Waves Tune Real-Time 16.7.33.189 and local RTP-MIDI. These
+checks covered the controls. Try your audio routing, external MIDI devices
+and DAW sync in rehearsal.
+
+**SoundGrid Studio.** The TuneSync tile in Setup shows green **ON** when a
+local MIDI input is open or an RTP-MIDI peer is connected. If it shows **N/A**,
+click the gear to check the connection. When you open a session without saved
+TuneSync settings, Studio uses your current settings. Save the session to
+recall them next time.
 
 **macOS** — The Windows Studio fix is unavailable on macOS. The 0.2.0
 bundle includes Intel and Apple silicon builds. The installer
